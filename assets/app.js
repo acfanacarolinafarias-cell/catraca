@@ -197,7 +197,7 @@ function renderNav() {
   links.push(['#/ajuda', 'Dúvidas']);
   const active = l => l === '#/' ? (h === '#/' || h === '#' || h.startsWith('#/evento')) : h.startsWith(l);
   $nav.innerHTML = links.map(([l, t]) => `<a class="tab" href="${l}" ${active(l) ? 'aria-current="page"' : ''}>${t}</a>`).join('') +
-    (me.user ? `<a class="tab who-link" href="#/perfil" title="Meu perfil · ${esc(me.user.email)}" ${h.startsWith('#/perfil') ? 'aria-current="page"' : ''}><span class="avatar" aria-hidden="true">${esc(initials(me.profile?.full_name || me.user.email))}</span><span class="who">${esc(firstName(me.profile?.full_name) || me.user.email)}</span></a><button class="tab" id="logout" type="button">Sair</button>`
+    (me.user ? `<a class="tab who-link" href="#/perfil" title="Meu perfil · ${esc(me.user.email)}" ${h.startsWith('#/perfil') ? 'aria-current="page"' : ''}><span class="avatar" aria-hidden="true">${esc(initials(me.profile?.full_name || me.user.email))}</span><span class="who">${esc(me.profile?.full_name || me.user.email)}</span></a><button class="tab" id="logout" type="button">Sair</button>`
              : `<a class="tab" href="#/entrar" ${h.startsWith('#/entrar') ? 'aria-current="page"' : ''}>Entrar</a>`);
 }
 // Sair: encerra no servidor e, mesmo que a sessão já não exista lá (ex.: saiu em outro aparelho),

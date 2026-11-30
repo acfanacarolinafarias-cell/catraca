@@ -48,7 +48,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tab { border: 0; background: transparent; padding: 8px 12px; border-radius: 999px; cursor: pointer; color: var(--muted); font-weight: 500; text-decoration: none; }
 .tab:hover { color: var(--ink); background: var(--surface-2); }
 .tab[aria-current="page"] { background: var(--ink); color: var(--surface); }
-.who { font-size: 0.9rem; color: inherit; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.who { font-size: 0.9rem; color: inherit; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .who-link { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; color: var(--ink); border: 1px solid var(--line); }
 .avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-size: 0.75rem; font-weight: 700; flex: none; }
 .who-link[aria-current="page"] .avatar { background: var(--surface); color: var(--ink); }
