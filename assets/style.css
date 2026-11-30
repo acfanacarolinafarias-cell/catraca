@@ -221,8 +221,9 @@ details.panel summary { cursor: pointer; font-family: var(--font-display); font-
 .lotbox { border-top: 1px solid var(--line); padding: 4px 0 8px; }
 .lotbox:first-child { border-top: 0; }
 .lotbox .typerow { border-top: 0; padding: 8px 0 0; }
-.typerow.lotextra { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto auto; }
-@media (max-width: 640px) { .typerow.lotextra { grid-template-columns: 1fr 1fr; } }
+.typerow.lotextra { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.typerow.lotextra .check { grid-column: 1 / -1; }
+.typerow.lotextra input[type="datetime-local"] { min-width: 0; }
 
 /* Login com Google */
 .btn.google { width: 100%; background: #fff; color: #1F1F1F; border-color: #DADCE0; }

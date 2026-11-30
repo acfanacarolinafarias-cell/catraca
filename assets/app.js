@@ -274,7 +274,8 @@ function vSetup() {
 /* ================= vitrine ================= */
 // Público lê os lotes pela visão ticket_types_public (quantidade só aparece se o organizador escolheu mostrar)
 const LOT_FIELDS = 'id,name,price,capacity,allows_half,sort,sold,sales_start,sales_end,show_remaining';
-const EV_PUBLIC = `id,name,starts_at,venue,city,description,fee_pct,max_installments,max_per_buyer,holder_fields,published,ticket_types:ticket_types_public(${LOT_FIELDS},sold_out)`;
+const LOT_PUBLIC = LOT_FIELDS + ',available';
+const EV_PUBLIC = `id,name,starts_at,venue,city,description,fee_pct,max_installments,max_per_buyer,holder_fields,published,ticket_types:ticket_types_public(${LOT_PUBLIC},sold_out)`;
 const EV_OWNER = `id,name,starts_at,venue,city,description,fee_pct,max_installments,max_per_buyer,holder_fields,published,ticket_types(${LOT_FIELDS})`;
 // Situação de venda de um lote agora: 'soon' (ainda não começou), 'ended' (período acabou), 'soldout' ou 'on'
 const lotState = t => {
@@ -395,13 +396,14 @@ async function vEvent(id) {
     document.getElementById('lots').innerHTML = types.length ? types.map(t => {
       const st = lotState(t);
       const left = t.capacity != null && t.sold != null ? Math.max(0, t.capacity - t.sold) : null;
+      const avail = t.available != null ? Number(t.available) : left;   // quanto ainda dá para comprar agora (até 10)
       const status = st === 'soldout' ? ' · <span style="color:var(--bad)">esgotado</span>'
         : st === 'soon' ? ` · vendas a partir de ${esc(fmtDT(t.sales_start))}`
         : st === 'ended' ? ' · vendas encerradas'
         : (left != null ? ` · restam ${num(left)}` : '') + (t.sales_end ? ` · até ${esc(fmtDT(t.sales_end))}` : '');
       return [['inteira', Number(t.price)], ...(t.allows_half ? [['meia', half(t.price)]] : [])].map(([kind, price]) => {
         const k = t.id + '|' + kind, q = cart[k] || 0;
-        const full = st !== 'on' || inCart(t.id) >= Math.min(left ?? 10, 10) || !canAdd();
+        const full = st !== 'on' || inCart(t.id) >= Math.min(avail ?? 10, 10) || !canAdd();
         return `<div class="lot"><div><div class="name">${esc(t.name)}${kind === 'meia' ? ' · Meia-entrada' : ''}</div>
           <div class="price">${price > 0 ? money(price) : 'Grátis'}${status}</div></div>
           ${past ? '' : `<div class="stepper"><button data-act="dec" data-k="${esc(k)}" ${q ? '' : 'disabled'} aria-label="Remover um">−</button><span>${q}</span><button data-act="inc" data-k="${esc(k)}" ${full ? 'disabled' : ''} aria-label="Adicionar um">+</button></div>`}</div>`;
@@ -479,8 +481,8 @@ async function vEvent(id) {
           <div class="field"><label for="buyer-name">Nome no ingresso</label><input id="buyer-name" name="name" required autocomplete="name" value="${esc(me.profile?.full_name || '')}"></div>
           <div class="field"><label for="buyer-email">E-mail para contato</label><input id="buyer-email" name="email" type="email" autocomplete="email" value="${esc(me.user.email)}"></div>
           ${ident ? '<div class="holders" id="holders"></div>' : ''}
-          <div class="field"><label for="coupon-code">Cupom de desconto</label>
-            <div class="row" id="coupon-box"><input id="coupon-code" class="input" autocomplete="off" autocapitalize="characters" placeholder="Se tiver, digite aqui" style="flex:1;min-width:0"><button class="btn" type="button" data-act="coupon">Aplicar</button></div></div>
+          ${free ? '' : `<div class="field"><label for="coupon-code">Cupom de desconto</label>
+            <div class="row" id="coupon-box"><input id="coupon-code" class="input" autocomplete="off" autocapitalize="characters" placeholder="Se tiver, digite aqui" style="flex:1;min-width:0"><button class="btn" type="button" data-act="coupon">Aplicar</button></div></div>`}
           ${online ? `
           <div class="field"><span class="label">Forma de pagamento</span>
             <div class="paychoice">
@@ -500,7 +502,11 @@ async function vEvent(id) {
         : `<div class="msg info">Entre na sua conta ou crie uma para comprar.</div><button class="btn primary" data-act="login">Entrar para comprar</button>`}
     </div>
   </div>`, {
-    inc: b => { if (!canAdd()) return toast(`Limite de ${num(maxBuy)} ingresso(s) por pessoa neste evento.`, 'bad'); cart[b.dataset.k] = (cart[b.dataset.k] || 0) + 1; drawLots(); drawSummary(); drawHolders(); },
+    inc: b => {
+      const t = types.find(x => b.dataset.k.startsWith(x.id + '|'));
+      const av = t ? (t.available != null ? Number(t.available) : t.capacity != null && t.sold != null ? t.capacity - t.sold : 10) : 10;
+      if (t && inCart(t.id) >= Math.min(av, 10)) return toast(av > 0 ? `Só ${av === 1 ? 'resta 1 ingresso' : `restam ${num(av)} ingressos`} neste lote.` : 'Este lote esgotou.', 'bad');
+      if (!canAdd()) return toast(`Limite de ${num(maxBuy)} ingresso(s) por pessoa neste evento.`, 'bad'); cart[b.dataset.k] = (cart[b.dataset.k] || 0) + 1; drawLots(); drawSummary(); drawHolders(); },
     dec: b => { cart[b.dataset.k] = Math.max(0, (cart[b.dataset.k] || 0) - 1); drawLots(); drawSummary(); drawHolders(); },
     'input:hcpf': el => { const d = digits(el.value).slice(0, 11); el.value = d.length === 11 ? fmtDoc('PF', d) : d; },
     'input:phone': el => { el.value = fmtPhone(el.value.slice(0, 16)); },
@@ -1318,12 +1324,15 @@ async function vManage(id, tab) {
   if (!ev) return vMessage('Evento não encontrado', 'Ele não existe ou não está vinculado à sua conta.');
   if (!managesEvent(ev)) return go(staffEventIds().includes(ev.id) ? '#/portaria/' + ev.id : '#/');
   const admin = isAdmin();
+  // Evento gratuito (liberado pela administração ou só com lotes grátis): não tem cupom de desconto
+  const noCoupons = !!ev.free_only || !(ev.ticket_types || []).some(t => Number(t.price) > 0);
+  if (tab === 'cupons' && noCoupons) tab = 'info';
   const back = admin ? '#/admin/eventos' : '#/painel';
   const header = `<div><a class="linkbtn" href="${back}">← ${admin ? 'Administração' : 'Meus eventos'}</a></div>
     <div class="page-head"><div><div class="chips">${ev.published ? '<span class="chip ok">Publicado</span>' : '<span class="chip">Rascunho</span>'}${ev.organizers ? `<span class="chip accent">${esc(orgName(ev.organizers))}</span>` : '<span class="chip bad">Sem organizador</span>'}</div>
       <h1 style="margin-top:8px">${esc(ev.name)}</h1><p>${esc(fmtLong(ev.starts_at))} · ${esc(ev.venue)}${ev.city ? ', ' + esc(ev.city) : ''}</p></div>
       <a class="btn" href="#/evento/${esc(ev.id)}">Ver página pública</a></div>
-    <nav class="subtabs">${MANAGE_TABS.map(([k, t]) => `<a href="#/painel/evento/${esc(ev.id)}/${k}" ${k === tab ? 'aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
+    <nav class="subtabs">${MANAGE_TABS.filter(([k]) => k !== 'cupons' || !noCoupons).map(([k, t]) => `<a href="#/painel/evento/${esc(ev.id)}/${k}" ${k === tab ? 'aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
   const reload = () => vManage(id, tab);
   if (tab === 'lotes') return mLotes(ev, header, reload);
   if (tab === 'cupons') return mCoupons(ev, header, reload);
@@ -1414,7 +1423,7 @@ async function mLotes(ev, header, reload) {
   const extra = (t, p) => `<div class="typerow lotextra">
     <div class="field"><label for="${p}-start">Início das vendas (opcional)</label><input id="${p}-start" name="sales_start" type="datetime-local" value="${esc(toLocalInput(t?.sales_start))}"></div>
     <div class="field"><label for="${p}-end">Fim das vendas (opcional)</label><input id="${p}-end" name="sales_end" type="datetime-local" value="${esc(toLocalInput(t?.sales_end))}"></div>
-    <label class="check" style="grid-column:span 3;padding-bottom:9px"><input type="checkbox" name="show_remaining" ${t?.show_remaining ? 'checked' : ''}> Mostrar ao comprador quantos ingressos restam</label>
+    <label class="check" style="padding-bottom:9px"><input type="checkbox" name="show_remaining" ${t?.show_remaining ? 'checked' : ''}> Mostrar ao comprador quantos ingressos restam</label>
   </div>`;
   const free = !!ev.free_only;
   const priceField = (id, v) => free
