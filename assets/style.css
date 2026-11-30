@@ -253,3 +253,11 @@ ol.steps li { margin: 6px 0; }
 .door-timer { height: 6px; border-radius: 3px; background: rgba(255,255,255,.25); overflow: hidden; margin-top: 8px; }
 .door-timer i { display: block; height: 100%; background: rgba(255,255,255,.9); animation: doorTimer 2.8s linear forwards; }
 @keyframes doorTimer { from { width: 100%; } to { width: 0; } }
+#door-overlay { overflow-y: auto; align-items: safe center; }
+@media (max-height: 760px) {
+  .door-icon { width: 96px; height: 96px; font-size: 60px; }
+  .door-box { gap: 6px; }
+  .door-box h2 { font-size: clamp(1.6rem, 6vw, 2.3rem); }
+  .door-docs { font-size: .95rem; line-height: 1.35; padding: 10px 14px 10px 30px; }
+  .door-btn { padding: 14px; min-height: 54px; }
+}
