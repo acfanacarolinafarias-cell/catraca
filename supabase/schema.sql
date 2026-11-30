@@ -188,6 +188,8 @@ create table if not exists public.staff_events (
   primary key (staff_id, event_id)
 );
 create index if not exists staff_events_event_idx on public.staff_events (event_id);
+-- Setores que esta pessoa da portaria pode ler neste evento: lista de lotes. Vazio (null) = todos.
+alter table public.staff_events add column if not exists ticket_type_ids uuid[];
 
 -- ---------- Funções auxiliares de permissão ----------
 
@@ -1086,6 +1088,13 @@ begin
   if t.event_id <> p_event then
     return jsonb_build_object('status', 'other_event');
   end if;
+  -- Portaria com setores definidos só lê ingressos desses lotes (organizador e administração leem todos)
+  if not public.can_manage_event(p_event) and not exists (
+       select 1 from public.staff_events se join public.staff s on s.id = se.staff_id
+       where se.event_id = p_event and s.user_id = auth.uid()
+         and (se.ticket_type_ids is null or cardinality(se.ticket_type_ids) = 0 or t.ticket_type_id = any (se.ticket_type_ids))) then
+    return jsonb_build_object('status', 'other_sector', 'sector', t.type_name, 'code', t.code);
+  end if;
   select * into o from public.orders where id = t.order_id;
   if o.status <> 'confirmed' then
     return jsonb_build_object('status', 'not_paid', 'code', t.code, 'order_status', o.status);
@@ -1147,6 +1156,12 @@ begin
   end if;
   return jsonb_build_object(
     'scope', 'mine',
+    -- setores que esta pessoa lê (null = todos)
+    'sectors', (select case when se.ticket_type_ids is null then null
+                       else (select jsonb_agg(tt.name order by tt.sort, tt.name) from public.ticket_types tt
+                             where tt.id = any (se.ticket_type_ids)) end
+                from public.staff_events se join public.staff s on s.id = se.staff_id
+                where se.event_id = p_event and s.user_id = auth.uid() limit 1),
     'mine', (select count(*) from public.tickets t
              where t.event_id = p_event and t.checked_in_by = auth.uid() and t.checked_in_at is not null),
     'recent', coalesce((
@@ -1172,6 +1187,24 @@ end $$;
 drop trigger if exists coupons_free_guard on public.coupons;
 create trigger coupons_free_guard before insert on public.coupons
   for each row execute function public.coupons_free_guard();
+
+-- Setores da portaria: só lotes do próprio evento
+create or replace function public.staff_events_sectors_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.ticket_type_ids is not null and cardinality(new.ticket_type_ids) > 0 then
+    if exists (select 1 from unnest(new.ticket_type_ids) x(id)
+               where not exists (select 1 from public.ticket_types t where t.id = x.id and t.event_id = new.event_id)) then
+      raise exception 'Setor inválido para este evento.';
+    end if;
+  else
+    new.ticket_type_ids := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists staff_events_sectors_guard on public.staff_events;
+create trigger staff_events_sectors_guard before insert or update on public.staff_events
+  for each row execute function public.staff_events_sectors_guard();
 
 -- ---------- Regras de acesso (RLS) ----------
 
@@ -1274,6 +1307,9 @@ create policy staff_events_select on public.staff_events for select
 drop policy if exists staff_events_insert on public.staff_events;
 create policy staff_events_insert on public.staff_events for insert
   with check (public.can_assign_staff(staff_id, event_id));
+drop policy if exists staff_events_update on public.staff_events;
+create policy staff_events_update on public.staff_events for update
+  using (public.can_assign_staff(staff_id, event_id)) with check (public.can_assign_staff(staff_id, event_id));
 drop policy if exists staff_events_delete on public.staff_events;
 create policy staff_events_delete on public.staff_events for delete
   using (exists (
@@ -1315,7 +1351,7 @@ grant insert (id, event_id, name, price, capacity, allows_half, sort, sales_star
 grant select on public.orders, public.tickets to authenticated;
 grant select, insert, update, delete on public.expenses to authenticated;
 grant select, insert (id, organizer_id, name, email), update (name, email), delete on public.staff to authenticated;
-grant select, insert, delete on public.staff_events to authenticated;
+grant select, insert (staff_id, event_id, ticket_type_ids), update (ticket_type_ids), delete on public.staff_events to authenticated;
 grant select, insert, update, delete on public.coupons to authenticated;
 
 revoke execute on function public.buy_tickets(uuid, jsonb, text, text, text, text, integer) from public, anon;

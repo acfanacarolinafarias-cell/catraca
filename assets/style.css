@@ -274,3 +274,4 @@ ol.steps li { margin: 6px 0; }
 }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
 .label { font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.sectors { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
