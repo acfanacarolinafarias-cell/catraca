@@ -953,7 +953,7 @@ async function vMyTickets(sub) {
     const place = [ev.venue, ev.city].filter(Boolean).join(', ');
     const maps = place ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}` : '';
     const firstOk = g.orders.find(o => o.status === 'confirmed');
-    return mount(`<div><a class="linkbtn" href="#/meus-ingressos">← Meus ingressos</a></div>
+    mount(`<div><a class="linkbtn" href="#/meus-ingressos">← Meus ingressos</a></div>
       <div class="page-head"><div><div class="chips">${past(g) ? '<span class="chip">Encerrado</span>' : '<span class="chip ok">Próximo</span>'}<span class="chip">${num(tks.length)} ingresso${tks.length === 1 ? '' : 's'}</span></div>
         <h1 style="margin-top:8px">${esc(ev.name)}</h1><p>${esc(fmtLong(ev.starts_at))}${place ? ' · ' + esc(place) : ''}</p></div></div>
       <div class="row" style="flex-wrap:wrap;margin-bottom:16px">
@@ -994,7 +994,7 @@ async function vMyTickets(sub) {
       <div class="stub"><span class="dow">${esc(d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', ''))}</span><span class="day">${pad(d.getDate())}</span><span class="mon">${esc(d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''))}</span><span class="hr">${esc(d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))}</span></div>
       <div class="tbody">${pend || refund || past(g) ? `<div class="chips">${pend ? '<span class="chip bad">Pagamento pendente</span>' : ''}${refund ? '<span class="chip bad">Devolução em andamento</span>' : ''}${past(g) ? '<span class="chip">Encerrado</span>' : ''}</div>` : ''}
         <h3>${esc(ev.name)}</h3><div class="meta">${esc(ev.venue || '')}${ev.city ? ' · ' + esc(ev.city) : ''}</div>
-        <div class="tfoot"><div class="from">${used ? `${num(used)} de ${num(tks.length)} utilizado${used === 1 ? '' : 's'}` : 'seus ingressos'}<strong>${num(tks.length)} ingresso${tks.length === 1 ? '' : 's'}</strong></div><span class="btn small">Abrir</span></div></div></a>`;
+        <div class="tfoot"><div class="from">${used ? `${num(used)} já utilizado${used === 1 ? '' : 's'}` : 'seus ingressos'}<strong>${num(tks.length)} ingresso${tks.length === 1 ? '' : 's'}</strong></div><span class="btn small">Abrir</span></div></div></a>`;
   };
   const next = groups.filter(g => !past(g)).sort((a, b) => String(a.ev.starts_at).localeCompare(String(b.ev.starts_at))), done = groups.filter(past);
   mount(head('Meus ingressos', 'Toque num evento para ver os ingressos com QR Code.')
