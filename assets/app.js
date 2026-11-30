@@ -205,7 +205,7 @@ async function route() {
       case 'pagamento': return requireLogin() && await vPay(b);
       case 'entrar': return me.user ? go(homeFor()) : vLogin(b || 'entrar');
       case 'nova-senha': return vNewPassword();
-      case 'meus-ingressos': return requireLogin() && await vMyTickets();
+      case 'meus-ingressos': return requireLogin() && await vMyTickets(b);
       case 'ajuda': return vHelp();
       case 'app': return vInstall();
       case 'painel':
@@ -551,7 +551,7 @@ function passList(tickets) {
     </div>`).join('')}</div>`;
 }
 
-const ORDER_FIELDS = 'id,code,status,expires_at,payment_method,subtotal,fee,payment_fee,total,created_at,buyer_name,events(id,name,starts_at,venue,city),tickets(code,type_name,kind,checked_in_at)';
+const ORDER_FIELDS = 'id,event_id,code,status,expires_at,payment_method,subtotal,fee,payment_fee,total,created_at,buyer_name,events(id,name,starts_at,venue,city),tickets(code,type_name,kind,checked_in_at)';
 const ORDER_STATUS = {
   pending: ['Aguardando pagamento', ''], confirmed: ['Pago', 'ok'], expired: ['Reserva expirada', 'bad'], canceled: ['Cancelado', 'bad'],
   refunded: ['Estornado', 'bad'], refund_needed: ['Pago fora do prazo · devolução pendente', 'bad']
@@ -918,21 +918,89 @@ async function vGuestTicket(token) {
   drawQRs();
 }
 
-async function vMyTickets() {
+async function vMyTickets(sub) {
   loading();
   const mail = String(me.user.email || '').toLowerCase();
   // Convites que o próprio organizador emitiu para outras pessoas não entram na carteira dele
-  const orders = must(await sb.from('orders').select(ORDER_FIELDS).eq('buyer_id', me.user.id).neq('status', 'canceled')
+  const all = must(await sb.from('orders').select(ORDER_FIELDS).eq('buyer_id', me.user.id)
     .or(`issued_by.is.null,issued_by.neq.${me.user.id},buyer_email.eq.${mail}`).order('created_at', { ascending: false }));
-  const head = `<div class="page-head"><div><div class="eyebrow">Carteira</div><h1>Meus ingressos</h1><p>Cada código vale uma entrada. Depois de validado na porta, o ingresso aparece como utilizado.</p></div></div>`;
-  if (!orders.length) return mount(head + `<div class="empty"><h2>Você ainda não tem ingressos</h2><p>Escolha um evento na programação.</p><a class="btn primary" href="#/">Ver eventos</a></div>`);
-  mount(head + orders.map(o => `<div class="panel">
-    <div class="row between"><h2>${esc(o.events?.name)}</h2><span class="row">${o.status !== 'confirmed' ? statusChip(o.status) : ''}<span class="note mono">Pedido ${esc(o.code)}</span></span></div>
-    <p class="note">${esc(fmtLong(o.events?.starts_at))} · ${esc(o.events?.venue || '')} · ${money(o.total)}</p>
-    ${o.status === 'confirmed' ? passList(o.tickets)
-      : o.status === 'pending' && new Date(o.expires_at) > new Date() ? `<a class="btn primary" href="#/pagamento/${esc(o.id)}">Concluir pagamento</a>`
-      : `<p class="note">${o.status === 'refund_needed' ? 'O pagamento chegou depois de os ingressos esgotarem. A organização vai devolver o valor.' : 'Este pedido não gerou ingressos.'}</p>`}</div>`).join(''));
-  drawQRs();
+  const live = o => o.status === 'confirmed' || o.status === 'refund_needed' || (o.status === 'pending' && new Date(o.expires_at) > new Date());
+  const active = all.filter(live), closed = all.filter(o => !live(o));
+  const head = (t, p) => `<div class="page-head"><div><div class="eyebrow">Carteira</div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div></div>`;
+
+  // Pedidos cancelados, vencidos e devolvidos
+  if (sub === 'cancelados') {
+    return mount(`<div><a class="linkbtn" href="#/meus-ingressos">← Meus ingressos</a></div>` + head('Pedidos cancelados', 'Pedidos cancelados, devolvidos ou que venceram sem pagamento. Eles não têm ingressos válidos.')
+      + (closed.length ? `<div class="panel"><div class="tablewrap"><table><thead><tr><th>Evento</th><th>Pedido</th><th>Data</th><th class="num">Valor</th><th>Situação</th></tr></thead><tbody>
+        ${closed.map(o => `<tr><td><b>${esc(o.events?.name || 'Evento fora do ar')}</b>${o.events?.starts_at ? `<br><span class="note">${esc(fmtShort(o.events.starts_at))}</span>` : ''}</td><td class="mono">${esc(o.code)}</td><td>${esc(fmtShort(o.created_at))}</td><td class="num">${money(o.total)}</td><td>${statusChip(o.status)}</td></tr>`).join('')}
+        </tbody></table></div></div>` : '<div class="empty"><h2>Nenhum pedido cancelado</h2><p>Tudo certo por aqui.</p></div>'));
+  }
+
+  // Agrupa por evento
+  const byEv = new Map();
+  // Evento que saiu do ar (despublicado) continua na carteira, com os ingressos
+  for (const o of active) { const k = o.events?.id || o.event_id || 'x'; if (!byEv.has(k)) byEv.set(k, { ev: o.events || { id: k, name: 'Evento fora do ar', starts_at: o.created_at }, orders: [] }); byEv.get(k).orders.push(o); }
+  const groups = [...byEv.values()];
+  const past = g => isPast(g.ev);
+  const cancBtn = closed.length ? `<p style="margin-top:8px"><a class="btn" href="#/meus-ingressos/cancelados">Ver pedidos cancelados (${num(closed.length)})</a></p>` : '';
+
+  // Um evento aberto: ingressos já à vista e as opções
+  if (sub) {
+    const g = groups.find(x => x.ev.id === sub);
+    if (!g) return go('#/meus-ingressos');
+    const ev = g.ev, d = new Date(ev.starts_at);
+    const tks = g.orders.filter(o => o.status === 'confirmed').flatMap(o => o.tickets || []);
+    const place = [ev.venue, ev.city].filter(Boolean).join(', ');
+    const maps = place ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}` : '';
+    const firstOk = g.orders.find(o => o.status === 'confirmed');
+    mount(`<div><a class="linkbtn" href="#/meus-ingressos">← Meus ingressos</a></div>
+      <div class="page-head"><div><div class="chips">${past(g) ? '<span class="chip">Encerrado</span>' : '<span class="chip ok">Próximo</span>'}<span class="chip">${num(tks.length)} ingresso${tks.length === 1 ? '' : 's'}</span></div>
+        <h1 style="margin-top:8px">${esc(ev.name)}</h1><p>${esc(fmtLong(ev.starts_at))}${place ? ' · ' + esc(place) : ''}</p></div></div>
+      <div class="row" style="flex-wrap:wrap;margin-bottom:16px">
+        ${maps ? `<a class="btn" href="${maps}" target="_blank" rel="noopener">📍 Como chegar</a>` : ''}
+        ${past(g) ? '' : `<button class="btn" type="button" data-act="ics">📅 Adicionar à agenda</button>`}
+        ${firstOk && !past(g) ? `<a class="btn" href="#/pedido/${esc(firstOk.id)}">📣 Compartilhar</a>` : ''}
+        <a class="btn" href="#/evento/${esc(ev.id)}">Página do evento</a>
+      </div>
+      ${g.orders.map(o => `<div class="panel">
+        <div class="row between"><h2 style="font-size:1.1rem;margin:0">Pedido <span class="mono">${esc(o.code)}</span></h2><span class="row">${o.status !== 'confirmed' ? statusChip(o.status) : ''}<span class="note">${money(o.total)} · ${esc(fmtShort(o.created_at))}</span></span></div>
+        ${o.status === 'confirmed' ? passList(o.tickets)
+          : o.status === 'pending' ? `<a class="btn primary" href="#/pagamento/${esc(o.id)}">Concluir pagamento</a>`
+          : '<p class="note">O pagamento chegou depois de os ingressos esgotarem. A organização vai devolver o valor.</p>'}
+        ${o.status === 'confirmed' ? `<p><a class="linkbtn" href="#/pedido/${esc(o.id)}">Ver detalhes do pedido</a></p>` : ''}</div>`).join('')}
+      <p class="note">Cada código vale uma entrada. Depois de validado na porta, o ingresso aparece como utilizado.</p>`, {
+      ics: () => {
+        const t = x => new Date(x).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+        const e = s => String(s || '').replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
+        const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Catraca//PT-BR', 'BEGIN:VEVENT', `UID:${ev.id}@catraca`, `DTSTAMP:${t(Date.now())}`,
+          `DTSTART:${t(ev.starts_at)}`, `DTEND:${t(d.getTime() + 3 * 3600e3)}`, `SUMMARY:${e(ev.name)}`, `LOCATION:${e(place)}`,
+          `DESCRIPTION:${e('Seus ingressos: ' + BASE_URL + '#/meus-ingressos/' + ev.id)}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' })); a.download = 'evento.ics';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      }
+    });
+    drawQRs();
+    return;
+  }
+
+  // Lista de eventos
+  if (!groups.length) return mount(head('Meus ingressos') + `<div class="empty"><h2>Você ainda não tem ingressos</h2><p>Escolha um evento na programação.</p><a class="btn primary" href="#/">Ver eventos</a></div>` + cancBtn);
+  const card = g => {
+    const ev = g.ev, d = new Date(ev.starts_at);
+    const tks = g.orders.filter(o => o.status === 'confirmed').flatMap(o => o.tickets || []);
+    const used = tks.filter(t => t.checked_in_at).length;
+    const pend = g.orders.some(o => o.status === 'pending'), refund = g.orders.some(o => o.status === 'refund_needed');
+    return `<a class="ticket" href="#/meus-ingressos/${esc(ev.id)}">
+      <div class="stub"><span class="dow">${esc(d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', ''))}</span><span class="day">${pad(d.getDate())}</span><span class="mon">${esc(d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''))}</span><span class="hr">${esc(d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))}</span></div>
+      <div class="tbody">${pend || refund || past(g) ? `<div class="chips">${pend ? '<span class="chip bad">Pagamento pendente</span>' : ''}${refund ? '<span class="chip bad">Devolução em andamento</span>' : ''}${past(g) ? '<span class="chip">Encerrado</span>' : ''}</div>` : ''}
+        <h3>${esc(ev.name)}</h3><div class="meta">${esc(ev.venue || '')}${ev.city ? ' · ' + esc(ev.city) : ''}</div>
+        <div class="tfoot"><div class="from">${used ? `${num(used)} já utilizado${used === 1 ? '' : 's'}` : 'seus ingressos'}<strong>${num(tks.length)} ingresso${tks.length === 1 ? '' : 's'}</strong></div><span class="btn small">Abrir</span></div></div></a>`;
+  };
+  const next = groups.filter(g => !past(g)).sort((a, b) => String(a.ev.starts_at).localeCompare(String(b.ev.starts_at))), done = groups.filter(past);
+  mount(head('Meus ingressos', 'Toque num evento para ver os ingressos com QR Code.')
+    + (next.length ? `<h2>Próximos</h2><div class="grid">${next.map(card).join('')}</div>` : '')
+    + (done.length ? `<h2 style="margin-top:24px">Já aconteceram</h2><div class="grid">${done.map(card).join('')}</div>` : '')
+    + cancBtn);
 }
 
 /* ================= login ================= */
@@ -1470,22 +1538,67 @@ async function mCheckin(ev, header) {
   };
   const refreshStats = async () => { const { data } = await sb.rpc('checkin_stats', { p_event: ev.id }); if (data) { stats = data; drawStats(); } };
 
+  // Resultado em tela cheia: verde (liberada), amarelo (meia: conferir documento), vermelho (não entra)
+  let autoNext = null, lastOk = null;
+  const overlay = () => document.getElementById('door-overlay') || Object.assign(document.body.appendChild(document.createElement('div')), { id: 'door-overlay' });
+  const next = () => {
+    clearTimeout(autoNext); autoNext = null; lastOk = null;
+    const o = document.getElementById('door-overlay'); if (o) { o.className = ''; o.innerHTML = ''; }
+    busy = false; last = ''; show(stream ? '<div class="result wait"><strong>Aponte para o próximo QR Code</strong></div>' : '');
+    document.getElementById('code')?.focus({ preventScroll: true });
+  };
+  const screen = (kind, icon, title, lines, buttons) => {
+    const o = overlay(); o.className = 'door-' + kind;
+    o.innerHTML = `<div class="door-box" role="alert"><div class="door-icon" aria-hidden="true">${icon}</div><h2>${esc(title)}</h2>${lines}<div class="door-actions">${buttons}</div></div>`;
+  };
+  const nextBtn = (label = 'Próxima leitura', cls = '') => `<button class="door-btn ${cls}" type="button" data-door="next">${esc(label)}</button>`;
+  const who = d => `<p class="door-who">${esc(d.buyer || '')}</p><p class="door-sub">${esc(d.type || '')} · <span class="mono">${esc(d.code || '')}</span></p>`;
+  const MEIA_DOCS = `<ul class="door-docs">
+    <li><b>Estudante:</b> carteira estudantil (CIE) válida</li>
+    <li><b>60 anos ou mais:</b> documento oficial com foto</li>
+    <li><b>Pessoa com deficiência:</b> cartão do BPC ou documento do INSS (o acompanhante, quando necessário, também tem direito)</li>
+    <li><b>Jovem de baixa renda (15 a 29 anos):</b> ID Jovem e documento com foto</li></ul>`;
+
   async function validate(raw) {
     const code = normCode(raw); if (!code) return;
+    busy = true;
     show(`<div class="result wait"><strong>Validando ${esc(code)}…</strong></div>`);
     const { data, error } = await sb.rpc('check_in', { p_code: code, p_event: ev.id });
-    if (error) { beep(false); return show(bad('Não foi possível validar', errMsg(error))); }
-    const ok = data?.status === 'ok';
+    show('');
+    const st = error ? 'error' : data?.status;
+    const ok = st === 'ok';
     try { navigator.vibrate?.(ok ? 120 : [90, 60, 90, 60, 90]); } catch (_) {}
     beep(ok);
     if (ok) {
-      refreshStats();
-      return show(`<div class="result ok"><strong>Entrada liberada</strong><span>${esc(data.buyer)} · ${esc(data.type)} · ${esc(data.code)}</span>${data.kind === 'meia' ? '<span><b>Meia-entrada: confira o documento.</b></span>' : ''}</div>`);
+      refreshStats(); lastOk = data;
+      if (data.kind === 'meia') {
+        return screen('meia', '!', 'Meia-entrada: confira o documento', who(data) + MEIA_DOCS,
+          nextBtn('Documento conferido · próxima', 'go') + `<button class="door-btn ghost" type="button" data-door="undo">Sem documento: não liberar</button>`);
+      }
+      screen('ok', '✓', 'Entrada liberada', who(data) + '<div class="door-timer"><i></i></div>', nextBtn('Próxima leitura', 'go'));
+      autoNext = setTimeout(next, 2800);   // inteira: volta sozinho para a câmera
+      return;
     }
-    if (data?.status === 'used') return show(`<div class="result bad"><strong>Ingresso já utilizado</strong><span>${esc(data.code)} entrou em ${esc(fmtShort(data.at))} · ${esc(data.buyer)}</span></div>`);
-    if (data?.status === 'other_event') return show(bad('Ingresso de outro evento', `${code} não vale para ${ev.name}.`));
-    show(bad('Código não encontrado', `Confira os caracteres de ${code}. Os códigos não usam 0, O, 1 nem I.`));
+    if (st === 'used') return screen('bad', '✕', 'Ingresso já utilizado', `<p class="door-who">Entrou em ${esc(fmtShort(data.at))}</p><p class="door-sub">${esc(data.buyer || '')} · <span class="mono">${esc(data.code)}</span></p>`, nextBtn());
+    if (st === 'other_event') return screen('bad', '✕', 'Não vale para este evento', '<p class="door-sub">Este ingresso não pertence a este evento. Oriente a pessoa a conferir o ingresso.</p>', nextBtn());
+    if (st === 'not_paid') return screen('bad', '✕', 'Pagamento não confirmado', `<p class="door-sub">O pedido de <span class="mono">${esc(data.code)}</span> não está pago. A pessoa pode conferir em “Meus ingressos”.</p>`, nextBtn());
+    if (st === 'error') return screen('bad', '✕', 'Não foi possível validar', `<p class="door-sub">${esc(errMsg(error))}</p>`, nextBtn('Tentar a próxima'));
+    screen('bad', '✕', 'Código não encontrado', `<p class="door-sub">Confira os caracteres de <span class="mono">${esc(code)}</span>. Os códigos não usam 0, O, 1 nem I.</p>`, nextBtn());
   }
+  // Botões da tela cheia (ficam fora do #app, por isso um ouvinte próprio)
+  const onDoor = async e => {
+    const b = e.target.closest('[data-door]'); if (!b) return;
+    if (b.dataset.door === 'next') return next();
+    if (b.dataset.door === 'undo' && lastOk) {
+      b.disabled = true;
+      const { data, error } = await sb.rpc('undo_check_in', { p_code: lastOk.code, p_event: ev.id });
+      if (error) { b.disabled = false; return toast(errMsg(error), 'bad'); }
+      refreshStats();
+      screen('bad', '✕', 'Entrada não liberada', `<p class="door-sub">Sem documento, a meia-entrada não vale. O ingresso <span class="mono">${esc(lastOk.code)}</span> continua sem uso: a pessoa pode voltar com o documento ou acertar a diferença com a organização.</p>`, nextBtn());
+      lastOk = null; return data;
+    }
+  };
+  document.addEventListener('click', onDoor);
 
   function stopCam() {
     clearTimeout(timer); timer = null;
@@ -1533,9 +1646,8 @@ async function mCheckin(ev, header) {
         } catch (_) {}
         const code = text && normCode(text);
         if (code && !(code === last && Date.now() - lastAt < 4000)) {
-          last = code; lastAt = Date.now(); busy = true;
-          await validate(code);
-          setTimeout(() => { busy = false; }, 1500);
+          last = code; lastAt = Date.now();
+          await validate(code);   // a câmera só volta a ler depois de "Próxima leitura" (ou sozinha, na inteira)
         }
       }
       timer = setTimeout(tick, 160);
@@ -1561,25 +1673,30 @@ async function mCheckin(ev, header) {
     check: async (fd, f) => { await validate(fd.get('code')); f.reset(); }
   });
   drawStats();
-  teardown = stopCam;
+  teardown = () => { stopCam(); clearTimeout(autoNext); document.removeEventListener('click', onDoor); document.getElementById('door-overlay')?.remove(); };
 }
 
 /* ================= portaria ================= */
+// A portaria só acessa eventos de hoje em diante (Brasília), ou que começaram há menos de 12 horas.
+// Mesma regra do banco (is_event_staff). Organizador e administração continuam vendo tudo.
+const brDay = d => new Date(new Date(d).getTime() - 3 * 3600e3).toISOString().slice(0, 10);
+const doorOpen = ev => brDay(ev.starts_at) >= brDay(Date.now()) || new Date(ev.starts_at).getTime() > Date.now() - 12 * 3600e3;
 async function vDoorList() {
   loading();
   const ids = staffEventIds();
   if (!isStaff()) return vMessage('Sem acesso à portaria', 'Sua conta não faz parte de nenhuma equipe de portaria.');
-  const evs = ids.length ? must(await sb.from('events').select(EV_PUBLIC).in('id', ids).order('starts_at')) : [];
+  const evs = ids.length ? must(await sb.from('events').select(EV_PUBLIC).in('id', ids).order('starts_at')).filter(doorOpen) : [];
   mount(`<div class="page-head"><div><div class="eyebrow">Equipe de portaria</div><h1>Portaria</h1>
       <p>Escolha o evento e leia os QR Codes dos ingressos na entrada.</p></div></div>
     ${evs.length ? `<div class="grid">${evs.map(ev => ticketCard(ev, '#/portaria/' + ev.id)).join('')}</div>`
-      : '<div class="empty"><h2>Nenhum evento liberado</h2><p>Quem organiza o evento precisa liberar você para ele.</p></div>'}`);
+      : '<div class="empty"><h2>Nenhum evento liberado</h2><p>Aqui aparecem os eventos de hoje e os próximos em que você está na portaria. Quem organiza o evento precisa liberar você para ele.</p></div>'}`);
 }
 
 async function vDoor(id) {
   loading();
   const ev = must(await sb.from('events').select('id,name,starts_at,venue,city,organizer_id').eq('id', id).maybeSingle());
   if (!ev || !(staffEventIds().includes(ev.id) || managesEvent(ev))) return vMessage('Evento não liberado', 'Você não está na portaria deste evento.');
+  if (!managesEvent(ev) && !doorOpen(ev)) return vMessage('Evento encerrado', 'A portaria só tem acesso aos eventos de hoje e aos próximos.');
   const header = `<div><a class="linkbtn" href="#/portaria">← Portaria</a></div>
     <div class="page-head"><div><div class="chips"><span class="chip accent">Portaria</span></div>
       <h1 style="margin-top:8px">${esc(ev.name)}</h1><p>${esc(fmtLong(ev.starts_at))} · ${esc(ev.venue)}${ev.city ? ', ' + esc(ev.city) : ''}</p></div></div>`;
