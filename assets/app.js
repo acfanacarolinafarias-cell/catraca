@@ -47,6 +47,21 @@ const fmtParcelas = (total, n) => {
   const p = parcela(total, n), last = Math.round((total - p * (n - 1)) * 100) / 100;
   return Math.abs(last - p) < 0.005 ? `${n}× de ${money(p)}` : `${n - 1}× de ${money(p)} + 1× de ${money(last)}`;
 };
+// Ingressos identificados: dados que o organizador pode pedir para cada ingresso
+const HOLDER_FIELDS = [['name', 'Nome completo'], ['cpf', 'CPF'], ['email', 'E-mail'], ['phone', 'Celular']];
+const holderOn = ev => HOLDER_FIELDS.some(([k]) => ['optional', 'required'].includes(ev?.holder_fields?.[k]));
+const buyerFields = ev => `<div class="field full"><span class="label">Limite de ingressos por comprador</span>
+    <div class="row"><input id="e-maxbuy" name="max_per_buyer" type="number" min="1" max="100" step="1" placeholder="Sem limite" value="${esc(ev.max_per_buyer ?? '')}" style="max-width:140px">
+    <span class="note">Soma todas as compras da mesma conta neste evento. Deixe vazio para não limitar.</span></div></div>
+  <fieldset class="field full holder"><legend>Ingressos identificados</legend>
+    <p class="note" style="margin:0">Escolha os dados pedidos para cada ingresso na compra. O nome aparece no ingresso e na tela da portaria. Deixe tudo em “Não pedir” para ingressos sem identificação.</p>
+    <div class="idgrid">${HOLDER_FIELDS.map(([k, t]) => `<label for="hf-${k}">${t}</label><select id="hf-${k}" name="hf_${k}">${[['off', 'Não pedir'], ['optional', 'Opcional'], ['required', 'Obrigatório']].map(([v, l]) => `<option value="${v}" ${(ev.holder_fields?.[k] || 'off') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div>
+  </fieldset>`;
+const readBuyerFields = fd => {
+  const max = Number(fd.get('max_per_buyer'));
+  const hf = {}; for (const [k] of HOLDER_FIELDS) { const v = fd.get('hf_' + k); if (v === 'optional' || v === 'required') hf[k] = v; }
+  return { max_per_buyer: Number.isInteger(max) && max >= 1 ? Math.min(max, 100) : null, holder_fields: hf };
+};
 const readInst = fd => Math.max(1, Math.min(12, Number(fd.get('max_installments')) || 1));
 const orgName = o => o ? (o.trade_name || o.legal_name) : '';
 const fmtCharge = ev => ev.platform_fee_type === 'fixed' ? `${money(ev.platform_fee_fixed)} por ingresso vendido` : `${num(ev.platform_pct)}% sobre as vendas`;
@@ -170,6 +185,8 @@ function requireLogin() {
   go('#/entrar'); return false;
 }
 
+const initials = n => String(n || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+const firstName = n => String(n || '').trim().split(/\s+/)[0] || '';
 function renderNav() {
   const h = location.hash || '#/';
   const links = [['#/', 'Eventos']];
@@ -180,12 +197,21 @@ function renderNav() {
   links.push(['#/ajuda', 'Dúvidas']);
   const active = l => l === '#/' ? (h === '#/' || h === '#' || h.startsWith('#/evento')) : h.startsWith(l);
   $nav.innerHTML = links.map(([l, t]) => `<a class="tab" href="${l}" ${active(l) ? 'aria-current="page"' : ''}>${t}</a>`).join('') +
-    (me.user ? `<span class="who" title="${esc(me.user.email)}">${esc(me.profile?.full_name || me.user.email)}</span><button class="tab" id="logout">Sair</button>`
+    (me.user ? `<a class="tab who-link" href="#/perfil" title="Meu perfil · ${esc(me.user.email)}" ${h.startsWith('#/perfil') ? 'aria-current="page"' : ''}><span class="avatar" aria-hidden="true">${esc(initials(me.profile?.full_name || me.user.email))}</span><span class="who">${esc(me.profile?.full_name || me.user.email)}</span></a><button class="tab" id="logout" type="button">Sair</button>`
              : `<a class="tab" href="#/entrar" ${h.startsWith('#/entrar') ? 'aria-current="page"' : ''}>Entrar</a>`);
 }
-$nav.addEventListener('click', async e => {
-  if (e.target.id !== 'logout') return;
-  await sb.auth.signOut(); toast('Você saiu da sua conta.'); go('#/');
+// Sair: encerra no servidor e, mesmo que a sessão já não exista lá (ex.: saiu em outro aparelho),
+// apaga a sessão guardada neste navegador. Antes, um erro do servidor deixava a pessoa logada.
+async function logout() {
+  try { await sb.auth.signOut(); } catch (_) {}
+  try { await sb.auth.signOut({ scope: 'local' }); } catch (_) {}
+  try { for (const k of Object.keys(localStorage)) if (/^sb-.*-auth-token/.test(k)) localStorage.removeItem(k); } catch (_) {}
+  try { window.google?.accounts?.id?.disableAutoSelect(); } catch (_) {}
+  await loadMe(null); toast('Você saiu da sua conta.');
+  if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/';
+}
+$nav.addEventListener('click', e => {
+  if (e.target.closest('#logout')) { e.preventDefault(); logout(); }
 });
 
 async function route() {
@@ -205,6 +231,7 @@ async function route() {
       case 'pagamento': return requireLogin() && await vPay(b);
       case 'entrar': return me.user ? go(homeFor()) : vLogin(b || 'entrar');
       case 'nova-senha': return vNewPassword();
+      case 'perfil': return vProfile();
       case 'meus-ingressos': return requireLogin() && await vMyTickets(b);
       case 'ajuda': return vHelp();
       case 'app': return vInstall();
@@ -247,8 +274,8 @@ function vSetup() {
 /* ================= vitrine ================= */
 // Público lê os lotes pela visão ticket_types_public (quantidade só aparece se o organizador escolheu mostrar)
 const LOT_FIELDS = 'id,name,price,capacity,allows_half,sort,sold,sales_start,sales_end,show_remaining';
-const EV_PUBLIC = `id,name,starts_at,venue,city,description,fee_pct,max_installments,published,ticket_types:ticket_types_public(${LOT_FIELDS},sold_out)`;
-const EV_OWNER = `id,name,starts_at,venue,city,description,fee_pct,max_installments,published,ticket_types(${LOT_FIELDS})`;
+const EV_PUBLIC = `id,name,starts_at,venue,city,description,fee_pct,max_installments,max_per_buyer,holder_fields,published,ticket_types:ticket_types_public(${LOT_FIELDS},sold_out)`;
+const EV_OWNER = `id,name,starts_at,venue,city,description,fee_pct,max_installments,max_per_buyer,holder_fields,published,ticket_types(${LOT_FIELDS})`;
 // Situação de venda de um lote agora: 'soon' (ainda não começou), 'ended' (período acabou), 'soldout' ou 'on'
 const lotState = t => {
   const now = Date.now();
@@ -344,6 +371,13 @@ async function vEvent(id) {
     return coupon.type === 'percent' ? Math.round(unit * Number(coupon.value)) / 100 : Math.min(Number(coupon.value), unit);
   };
   const inCart = tid => (cart[tid + '|inteira'] || 0) + (cart[tid + '|meia'] || 0);
+  const cartTotal = () => Object.values(cart).reduce((a, q) => a + q, 0);
+  const maxBuy = Number(ev.max_per_buyer) || null;
+  let already = 0;   // ingressos que esta conta já tem neste evento (para o limite por pessoa)
+  if (maxBuy && me.user) already = (await sb.from('orders').select('tickets(count)').eq('event_id', ev.id).eq('buyer_id', me.user.id).in('status', ['pending', 'confirmed']).is('issued_by', null)).data?.reduce((a, o) => a + (o.tickets?.[0]?.count || 0), 0) || 0;
+  const canAdd = () => !maxBuy || already + cartTotal() < maxBuy;
+  const ident = holderOn(ev);
+  const holdVals = {};   // o que já foi digitado em cada ingresso, para não perder ao mudar a quantidade
   const lines = () => {
     const out = [];
     for (const t of types) for (const kind of ['inteira', 'meia']) {
@@ -367,12 +401,30 @@ async function vEvent(id) {
         : (left != null ? ` · restam ${num(left)}` : '') + (t.sales_end ? ` · até ${esc(fmtDT(t.sales_end))}` : '');
       return [['inteira', Number(t.price)], ...(t.allows_half ? [['meia', half(t.price)]] : [])].map(([kind, price]) => {
         const k = t.id + '|' + kind, q = cart[k] || 0;
-        const full = st !== 'on' || inCart(t.id) >= Math.min(left ?? 10, 10);
+        const full = st !== 'on' || inCart(t.id) >= Math.min(left ?? 10, 10) || !canAdd();
         return `<div class="lot"><div><div class="name">${esc(t.name)}${kind === 'meia' ? ' · Meia-entrada' : ''}</div>
           <div class="price">${price > 0 ? money(price) : 'Grátis'}${status}</div></div>
           ${past ? '' : `<div class="stepper"><button data-act="dec" data-k="${esc(k)}" ${q ? '' : 'disabled'} aria-label="Remover um">−</button><span>${q}</span><button data-act="inc" data-k="${esc(k)}" ${full ? 'disabled' : ''} aria-label="Adicionar um">+</button></div>`}</div>`;
       }).join('');
     }).join('') : '<p class="note">Os lotes ainda não foram cadastrados.</p>';
+  };
+  const drawHolders = () => {
+    const box = document.getElementById('holders'); if (!box) return;
+    box.querySelectorAll('input[data-h]').forEach(i => { holdVals[i.dataset.h] = i.value; });
+    const c = lines(); let n = 0;
+    const blocks = [];
+    for (const l of c.out) for (let i = 0; i < l.qty; i++) {
+      n++; const key = l.t.id + '|' + l.kind + '|' + i;
+      const pre = n === 1 ? { name: me.profile?.full_name || '', email: me.user?.email || '', phone: fmtPhone(me.profile?.phone || '') } : {};
+      blocks.push(`<fieldset class="holder"><legend>Ingresso ${n} · ${esc(l.t.name)}${l.kind === 'meia' ? ' (meia)' : ''}</legend>
+        ${HOLDER_FIELDS.filter(([k]) => ['optional', 'required'].includes(ev.holder_fields[k])).map(([k, t]) => {
+          const req = ev.holder_fields[k] === 'required', id = 'h-' + n + '-' + k, hk = key + '|' + k;
+          const val = holdVals[hk] ?? pre[k] ?? '';
+          const attrs = k === 'email' ? 'type="email" autocomplete="email"' : k === 'cpf' ? 'inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" data-input="hcpf"' : k === 'phone' ? 'inputmode="tel" autocomplete="tel" placeholder="(41) 99999-9999" data-input="phone"' : 'autocomplete="name"';
+          return `<div class="field"><label for="${id}">${t}${req ? '' : ' (opcional)'}</label><input id="${id}" data-h="${esc(hk)}" data-hk="${k}" data-hl="${esc(l.t.id + '|' + l.kind)}" ${attrs} ${req ? 'required' : ''} value="${esc(val)}"></div>`;
+        }).join('')}</fieldset>`);
+    }
+    box.innerHTML = blocks.length ? `<span class="label">Dados de quem vai usar cada ingresso</span>${blocks.join('')}` : '';
   };
   const drawSummary = () => {
     const c = lines();
@@ -400,6 +452,8 @@ async function vEvent(id) {
         }).join('');
       }
     }
+    const lim = document.getElementById('limit-note');
+    if (lim) lim.innerHTML = maxBuy ? (already >= maxBuy ? `<div class="msg info">Você já tem ${num(already)} ingresso(s) neste evento, o limite por pessoa.</div>` : `Limite de ${num(maxBuy)} ingresso(s) por pessoa${already ? ` · você já tem ${num(already)}` : ''}.`) : '';
     const btn = document.getElementById('buy-btn');
     if (btn) { btn.disabled = !c.count; btn.textContent = !c.count ? (online ? 'Ir para o pagamento' : free ? 'Garantir meu lugar' : 'Confirmar pedido') : online ? `Pagar ${money(c.total)}` : free ? `Garantir ${c.count === 1 ? 'meu lugar' : c.count + ' lugares'}` : `Confirmar ${c.count} ingresso${c.count > 1 ? 's' : ''}`; }
   };
@@ -414,7 +468,7 @@ async function vEvent(id) {
         <div class="facts"><span><b>Quando</b> ${esc(fmtLong(ev.starts_at))}</span><span><b>Onde</b> ${esc(ev.venue)}${ev.city ? ', ' + esc(ev.city) : ''}</span></div>
         ${ev.description ? `<p>${esc(ev.description)}</p>` : ''}
       </div>
-      <div><h2>Ingressos</h2><div id="lots"></div></div>
+      <div><h2>Ingressos</h2><div id="lots"></div>${maxBuy || ident ? `<p class="note" id="limit-note"></p>${ident ? '<p class="note">Ingressos identificados: na compra, informe os dados de quem vai usar cada ingresso.</p>' : ''}` : ''}</div>
       ${hasHalf ? '<p class="note">Meia-entrada (Lei 12.933/2013): estudantes, pessoas com deficiência e acompanhante, jovens de baixa renda e pessoas idosas. Apresente o documento na entrada.</p>' : ''}
     </div>
     <div class="panel sticky">
@@ -424,6 +478,7 @@ async function vEvent(id) {
         : me.user ? `<form data-form="buy" class="panel" style="padding:0;border:0">
           <div class="field"><label for="buyer-name">Nome no ingresso</label><input id="buyer-name" name="name" required autocomplete="name" value="${esc(me.profile?.full_name || '')}"></div>
           <div class="field"><label for="buyer-email">E-mail para contato</label><input id="buyer-email" name="email" type="email" autocomplete="email" value="${esc(me.user.email)}"></div>
+          ${ident ? '<div class="holders" id="holders"></div>' : ''}
           <div class="field"><label for="coupon-code">Cupom de desconto</label>
             <div class="row" id="coupon-box"><input id="coupon-code" class="input" autocomplete="off" autocapitalize="characters" placeholder="Se tiver, digite aqui" style="flex:1;min-width:0"><button class="btn" type="button" data-act="coupon">Aplicar</button></div></div>
           ${online ? `
@@ -445,8 +500,10 @@ async function vEvent(id) {
         : `<div class="msg info">Entre na sua conta ou crie uma para comprar.</div><button class="btn primary" data-act="login">Entrar para comprar</button>`}
     </div>
   </div>`, {
-    inc: b => { cart[b.dataset.k] = (cart[b.dataset.k] || 0) + 1; drawLots(); drawSummary(); },
-    dec: b => { cart[b.dataset.k] = Math.max(0, (cart[b.dataset.k] || 0) - 1); drawLots(); drawSummary(); },
+    inc: b => { if (!canAdd()) return toast(`Limite de ${num(maxBuy)} ingresso(s) por pessoa neste evento.`, 'bad'); cart[b.dataset.k] = (cart[b.dataset.k] || 0) + 1; drawLots(); drawSummary(); drawHolders(); },
+    dec: b => { cart[b.dataset.k] = Math.max(0, (cart[b.dataset.k] || 0) - 1); drawLots(); drawSummary(); drawHolders(); },
+    'input:hcpf': el => { const d = digits(el.value).slice(0, 11); el.value = d.length === 11 ? fmtDoc('PF', d) : d; },
+    'input:phone': el => { el.value = fmtPhone(el.value.slice(0, 16)); },
     login: () => requireLogin(),
     'change:method': el => { method = el.value; if (method !== 'card') inst = 1; drawSummary(); },
     'change:inst': el => { inst = Math.max(1, Math.min(maxInst, Number(el.value) || 1)); drawSummary(); },
@@ -469,13 +526,26 @@ async function vEvent(id) {
       const doc = digits(fd.get('document'));
       if (online && !(doc.length === 11 ? validCPF(doc) : doc.length === 14 ? validCNPJ(doc) : false)) return toast('CPF inválido. Confira os números.', 'bad');
       const items = c.out.map(l => ({ type_id: l.t.id, kind: l.kind, qty: l.qty }));
+      if (ident) {
+        for (const it of items) {
+          it.holders = Array.from({ length: it.qty }, (_, i) => {
+            const h = {};
+            const pre = it.type_id + '|' + it.kind + '|' + i + '|';
+            [...document.querySelectorAll('#holders input[data-h]')].filter(inp => inp.dataset.h.startsWith(pre)).forEach(inp => {
+              const v = inp.value.trim(); if (v) h[inp.dataset.hk] = ['cpf', 'phone'].includes(inp.dataset.hk) ? digits(v) : v;
+            });
+            return h;
+          });
+          for (const [i, h] of it.holders.entries()) if (h.cpf && !validCPF(h.cpf)) return toast(`CPF inválido em um dos ingressos (${h.name || 'ingresso ' + (i + 1)}).`, 'bad');
+        }
+      }
       const { data, error } = await sb.rpc('buy_tickets', { p_event: ev.id, p_items: items, p_buyer_name: String(fd.get('name') || '').trim(), p_buyer_email: String(fd.get('email') || '').trim(), p_method: online ? method : null, p_coupon: coupon ? coupon.code : null, p_installments: online && method === 'card' ? inst : 1 });
       if (error) { toast(errMsg(error), 'bad'); return vEvent(id); }
       if (online) { try { sessionStorage.setItem('doc:' + data, doc); } catch (_) {} }
       go((online ? '#/pagamento/' : '#/pedido/') + data);
     }
   });
-  drawLots(); drawSummary();
+  drawLots(); drawSummary(); drawHolders();
 }
 
 /* ================= dúvidas frequentes ================= */
@@ -546,12 +616,12 @@ function passList(tickets) {
   return `<div class="passes">${[...(tickets || [])].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })).map(t => `
     <div class="pass ${t.checked_in_at ? 'used' : ''}">
       <button class="qr" type="button" data-zoom="${esc(t.code)}" aria-label="Ampliar QR Code do ingresso ${esc(t.code)}"><span data-qr="${esc(t.code)}"></span></button>
-      <div class="pass-info"><div class="code">${esc(t.code)}</div><div class="note">${esc(t.type_name)}${t.kind === 'meia' ? ' · Meia-entrada (leve documento)' : ''}</div>
+      <div class="pass-info"><div class="code">${esc(t.code)}</div>${t.holder_name ? `<div><b>${esc(t.holder_name)}</b></div>` : ''}<div class="note">${esc(t.type_name)}${t.kind === 'meia' ? ' · Meia-entrada (leve documento)' : ''}</div>
       ${t.checked_in_at ? `<span class="chip">Utilizado ${esc(fmtShort(t.checked_in_at))}</span>` : '<span class="chip ok">Válido · toque no QR para ampliar</span>'}</div>
     </div>`).join('')}</div>`;
 }
 
-const ORDER_FIELDS = 'id,event_id,code,status,expires_at,payment_method,subtotal,fee,payment_fee,total,created_at,buyer_name,events(id,name,starts_at,venue,city),tickets(code,type_name,kind,checked_in_at)';
+const ORDER_FIELDS = 'id,event_id,code,status,expires_at,payment_method,subtotal,fee,payment_fee,total,created_at,buyer_name,events(id,name,starts_at,venue,city),tickets(code,type_name,kind,checked_in_at,holder_name)';
 const ORDER_STATUS = {
   pending: ['Aguardando pagamento', ''], confirmed: ['Pago', 'ok'], expired: ['Reserva expirada', 'bad'], canceled: ['Cancelado', 'bad'],
   refunded: ['Estornado', 'bad'], refund_needed: ['Pago fora do prazo · devolução pendente', 'bad']
@@ -1094,6 +1164,58 @@ function vLogin(mode) {
   if (mode !== 'esqueci') googleButton();
 }
 
+/* ================= perfil ================= */
+const fmtPhone = v => { const d = digits(v); return d.length === 11 ? d.replace(/(\d{2})(\d{5})(\d{4})/, '($1) $2-$3') : d.length === 10 ? d.replace(/(\d{2})(\d{4})(\d{4})/, '($1) $2-$3') : d; };
+async function vProfile() {
+  if (!requireLogin()) return;
+  const u = me.user, p = me.profile || {};
+  const providers = u.app_metadata?.providers || [u.app_metadata?.provider].filter(Boolean);
+  const viaGoogle = providers.includes('google'), viaEmail = providers.includes('email');
+  const roles = ['<span class="chip">Comprador</span>'];
+  for (const o of me.organizers) roles.push(`<span class="chip accent">Organizador · ${esc(orgName(o))}</span>`);
+  if (isStaff()) {
+    roles.push(`<span class="chip">Portaria${me.staff.length ? ` · ${num(staffEventIds().length)} evento(s) liberado(s)` : ''}</span>`);
+  }
+  if (isAdmin()) roles.push('<span class="chip ok">Administração</span>');
+  mount(`<div class="page-head"><div><div class="eyebrow">Minha conta</div><h1>Meu perfil</h1>
+      <p>Seus dados aparecem nos pedidos e preenchem o primeiro ingresso quando o evento pede identificação.</p></div></div>
+    <div class="grid2">
+      <form class="panel" data-form="me">
+        <h2>Dados</h2>
+        <div class="field"><label for="p-name">Nome completo</label><input id="p-name" name="full_name" required autocomplete="name" value="${esc(p.full_name || '')}"></div>
+        <div class="field"><label for="p-email">E-mail</label><input id="p-email" value="${esc(u.email)}" disabled><span class="note">É o e-mail da sua conta e não pode ser trocado aqui.</span></div>
+        <div class="field"><label for="p-phone">Celular (opcional)</label><input id="p-phone" name="phone" inputmode="tel" autocomplete="tel" placeholder="(41) 99999-9999" value="${esc(fmtPhone(p.phone || ''))}" data-input="phone"></div>
+        <button class="btn primary" type="submit">Salvar dados</button>
+      </form>
+      <div class="panel">
+        <h2>Acesso</h2>
+        <p class="note">Você entra com ${viaGoogle && viaEmail ? 'Google ou e-mail e senha' : viaGoogle ? 'sua conta Google' : 'e-mail e senha'}.</p>
+        <div><span class="label">Neste sistema você é</span><div class="roles" style="margin-top:6px">${roles.join('')}</div></div>
+        ${viaEmail ? `<form data-form="pass" class="panel" style="padding:0;border:0">
+          <div class="field"><label for="p-pass">Nova senha (mínimo 8 caracteres)</label><input id="p-pass" name="password" type="password" minlength="8" required autocomplete="new-password"></div>
+          <button class="btn" type="submit">Trocar senha</button></form>` : ''}
+        <div class="row"><a class="btn" href="#/meus-ingressos">Meus ingressos</a><button class="btn danger" type="button" data-act="out">Sair da conta</button></div>
+      </div>
+    </div>`, {
+    out: () => logout(),
+    'input:phone': el => { el.value = fmtPhone(el.value.slice(0, 16)); }
+  }, {
+    me: async fd => {
+      const full_name = String(fd.get('full_name')).trim().replace(/\s+/g, ' ');
+      const phone = digits(fd.get('phone'));
+      if (full_name.length < 3) return toast('Informe seu nome completo.', 'bad');
+      if (phone && (phone.length < 10 || phone.length > 11)) return toast('Celular inválido: use DDD + número.', 'bad');
+      must(await sb.from('profiles').update({ full_name, phone }).eq('id', u.id));
+      me.profile = { ...p, full_name, phone }; renderNav(); toast('Dados salvos.');
+    },
+    pass: async (fd, f) => {
+      const { error } = await sb.auth.updateUser({ password: fd.get('password') });
+      if (error) throw error;
+      f.reset(); toast('Senha trocada.');
+    }
+  });
+}
+
 function vNewPassword() {
   if (!me.user) return vMessage('Link expirado', 'Peça um novo link em “Esqueci a senha”.');
   mount(`<div class="panel narrow"><h2>Criar nova senha</h2>
@@ -1223,6 +1345,7 @@ async function mInfo(ev, header, reload, admin) {
       <div class="field"><label for="e-city">Cidade / UF</label><input id="e-city" name="city" value="${esc(ev.city)}"></div>
       ${instField(ev.max_installments, 'e')}
       <div class="field full"><label for="e-desc">Descrição</label><textarea id="e-desc" name="description" rows="5">${esc(ev.description)}</textarea></div>
+      ${buyerFields(ev)}
       ${admin ? `
       <div class="field"><label for="e-org">Organizador responsável</label><select id="e-org" name="organizer_id"><option value="">Sem organizador</option>${orgs.map(o => `<option value="${esc(o.id)}" ${o.id === ev.organizer_id ? 'selected' : ''}>${esc(orgName(o))} (${o.person_type})</option>`).join('')}</select></div>
       ${chargeFields({ type: ev.platform_fee_type, pct: ev.platform_pct, fixed: ev.platform_fee_fixed }, 'e')}
@@ -1245,7 +1368,7 @@ async function mInfo(ev, header, reload, admin) {
     info: async fd => {
       const starts = fromLocalInput(fd.get('starts_at'));
       if (!starts) return toast('Informe a data e a hora.', 'bad');
-      const body = { name: String(fd.get('name')).trim(), starts_at: starts, venue: String(fd.get('venue')).trim(), city: String(fd.get('city')).trim(), description: String(fd.get('description')).trim(), published: fd.get('published') === 'on', max_installments: readInst(fd) };
+      const body = { name: String(fd.get('name')).trim(), starts_at: starts, venue: String(fd.get('venue')).trim(), city: String(fd.get('city')).trim(), description: String(fd.get('description')).trim(), published: fd.get('published') === 'on', max_installments: readInst(fd), ...readBuyerFields(fd) };
       if (admin) Object.assign(body, { organizer_id: fd.get('organizer_id') || null, fee_pct: Number(fd.get('fee_pct')) || 0, free_only: fd.get('free_only') === 'on' }, readCharge(fd));
       if (body.published && !(ev.ticket_types || []).length) toast('Lembre de cadastrar os lotes na aba “Lotes”.');
       must(await sb.from('events').update(body).eq('id', ev.id));
@@ -1497,7 +1620,7 @@ async function mFinance(ev, header, reload) {
 }
 
 async function mOrders(ev, header) {
-  const orders = must(await sb.from('orders').select('id,code,status,payment_method,coupon_code,discount,buyer_name,buyer_email,subtotal,fee,total,created_at,tickets(code,type_name,kind,checked_in_at)').eq('event_id', ev.id).order('created_at', { ascending: false }));
+  const orders = must(await sb.from('orders').select('id,code,status,payment_method,coupon_code,discount,buyer_name,buyer_email,subtotal,fee,total,created_at,tickets(code,type_name,kind,checked_in_at,holder_name,holder_cpf,holder_email,holder_phone)').eq('event_id', ev.id).order('created_at', { ascending: false }));
   const rows = q => orders.filter(o => !q || [o.code, o.buyer_name, o.buyer_email].some(v => String(v).toLowerCase().includes(q))).map(o => `<tr>
     <td class="mono">${esc(o.code)}</td><td>${esc(o.buyer_name)}${o.buyer_email ? `<div class="note">${esc(o.buyer_email)}</div>` : ''}</td>
     <td>${esc(Object.entries((o.tickets || []).reduce((m, t) => { const k = t.type_name + (t.kind === 'meia' ? ' (meia)' : ''); m[k] = (m[k] || 0) + 1; return m; }, {})).map(([k, v]) => v + '× ' + k).join(', '))}</td>
@@ -1512,8 +1635,8 @@ async function mOrders(ev, header) {
     'input:q': el => { document.getElementById('order-rows').innerHTML = rows(el.value.trim().toLowerCase()); },
     csv: () => {
       const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-      const lines = [['pedido', 'situacao', 'pagamento', 'cupom', 'ingresso', 'lote', 'tipo', 'comprador', 'email', 'data_compra', 'utilizado_em'].join(';')];
-      for (const o of orders) for (const t of o.tickets || []) lines.push([o.code, (ORDER_STATUS[o.status] || [o.status])[0], o.payment_method, o.coupon_code || '', t.code, t.type_name, t.kind, o.buyer_name, o.buyer_email, fmtShort(o.created_at), t.checked_in_at ? fmtShort(t.checked_in_at) : ''].map(q).join(';'));
+      const lines = [['pedido', 'situacao', 'pagamento', 'cupom', 'ingresso', 'lote', 'tipo', 'comprador', 'email', 'data_compra', 'utilizado_em', 'titular_nome', 'titular_cpf', 'titular_email', 'titular_celular'].join(';')];
+      for (const o of orders) for (const t of o.tickets || []) lines.push([o.code, (ORDER_STATUS[o.status] || [o.status])[0], o.payment_method, o.coupon_code || '', t.code, t.type_name, t.kind, o.buyer_name, o.buyer_email, fmtShort(o.created_at), t.checked_in_at ? fmtShort(t.checked_in_at) : '', t.holder_name, t.holder_cpf ? fmtDoc('PF', t.holder_cpf) : '', t.holder_email, t.holder_phone ? fmtPhone(t.holder_phone) : ''].map(q).join(';'));
       const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       a.download = `pedidos-${ev.name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv`;
@@ -1555,7 +1678,7 @@ async function mCheckin(ev, header) {
     o.innerHTML = `<div class="door-box" role="alert"><div class="door-icon" aria-hidden="true">${icon}</div><h2>${esc(title)}</h2>${lines}<div class="door-actions">${buttons}</div></div>`;
   };
   const nextBtn = (label = 'Próxima leitura', cls = '') => `<button class="door-btn ${cls}" type="button" data-door="next">${esc(label)}</button>`;
-  const who = d => `<p class="door-who">${esc(d.buyer || '')}</p><p class="door-sub">${esc(d.type || '')} · <span class="mono">${esc(d.code || '')}</span></p>`;
+  const who = d => `<p class="door-who">${esc(d.buyer || '')}</p>${d.identified ? '<p class="door-sub"><b>Ingresso identificado:</b> confira o nome com um documento com foto</p>' : ''}<p class="door-sub">${esc(d.type || '')} · <span class="mono">${esc(d.code || '')}</span></p>`;
   const MEIA_DOCS = `<ul class="door-docs">
     <li><b>Estudante:</b> carteira estudantil (CIE) válida</li>
     <li><b>60 anos ou mais:</b> documento oficial com foto</li>
