@@ -204,20 +204,19 @@ const FLOWS = {
   portaria: { who: 'Equipe da portaria', steps: [
     ['Abre o evento do dia', 'A equipe só vê os eventos de hoje em diante.', () => `
       <div class="c"><span class="chip">Hoje</span><h3 style="margin-top:6px">${EV.name}</h3><p class="m">${EV.when}</p></div>
-      <div class="kpis"><div class="kpi"><b>${312 + st.door.length}</b><span>já entraram</span></div><div class="kpi"><b>480</b><span>ingressos vendidos</span></div></div>
       <button class="pbtn" type="button" data-go="1">Escanear QR Code</button>`],
     ['Lê os ingressos', 'Simule as leituras: cada resultado ocupa a tela inteira.', () => `
       <div class="cam">câmera do celular</div>
       <p class="m">Simular a leitura de um ingresso:</p>
       <div class="sim"><button type="button" data-scan="ok">Inteira válida</button><button type="button" data-scan="meia">Meia-entrada</button><button type="button" data-scan="used">Já utilizado</button><button type="button" data-scan="other">De outro evento</button></div>
       <p class="m">Dois leitores no mesmo ingresso ao mesmo tempo: só um libera.</p>`],
-    ['Acompanha a entrada', 'Contagem e últimas leituras, sem lista impressa.', () => `
-      <div class="kpis"><div class="kpi"><b>${312 + st.door.length}</b><span>entraram</span></div><div class="kpi"><b>${480 - 312 - st.door.length}</b><span>faltam</span></div></div>
-      <div class="c"><table><tr><th>Código</th><th>Nome</th><th class="n">Hora</th></tr>${[...st.door.slice().reverse(), ['K7QX4M-1', 'Ana Lima', '20:41'], ['B3HN8R-2', 'Rafael Dias', '20:40'], ['Q9TW2C-1', 'Júlia Prado', '20:39']].slice(0, 6).map(r => `<tr><td class="code" style="font-size:12px">${r[0]}</td><td>${r[1]}</td><td class="n">${r[2]}</td></tr>`).join('')}</table></div>`]
+    ['Confere as próprias leituras', 'Cada pessoa da portaria vê só as suas 10 últimas; o total fica com a organização.', () => `
+      <div class="c"><h3>Você liberou ${41 + st.door.length} entradas</h3><p class="m">Suas últimas 10 leituras. As de outras pessoas da portaria não aparecem aqui.</p></div>
+      <div class="c"><table><tr><th>Código</th><th>Nome</th><th class="n">Hora</th></tr>${[...st.door.slice().reverse(), ['B3HN8R-2', 'Rafael Dias', '20:40'], ['Q9TW2C-1', 'Júlia Prado', '20:39'], ['M4PL7D-1', 'Bruno Alves', '20:37']].slice(0, 10).map(r => `<tr><td class="code" style="font-size:12px">${r[0]}</td><td>${r[1]}</td><td class="n">${r[2]}</td></tr>`).join('')}</table></div>`]
   ] },
   organizador: { who: 'Organização', steps: [
     ['Acompanha as vendas', 'Painel com vendas, ingressos e o que vai para a sua conta.', () => `
-      <div class="kpis"><div class="kpi"><b>480</b><span>ingressos vendidos</span></div><div class="kpi"><b>R$ 27.360</b><span>a receber</span></div><div class="kpi"><b>212</b><span>pedidos</span></div><div class="kpi"><b>32</b><span>vagas restantes</span></div></div>
+      <div class="kpis"><div class="kpi"><b>480</b><span>ingressos vendidos</span></div><div class="kpi"><b>${312 + st.door.length}</b><span>já entraram (todas as portarias)</span></div><div class="kpi"><b>R$ 27.360</b><span>a receber</span></div><div class="kpi"><b>32</b><span>vagas restantes</span></div></div>
       <div class="c"><b style="font-size:14px">Vendas por dia</b><div class="bars">${[['seg', 34], ['ter', 41], ['qua', 58], ['qui', 77], ['sex', 112], ['sáb', 158]].map(d => `<div class="br"><span>${d[0]}</span><div><i style="width:${d[1] / 158 * 100}%"></i></div><span>${d[1]}</span></div>`).join('')}</div></div>
       <p class="m">Valores e volume fictícios, só para ilustrar.</p>`],
     ['Cuida dos lotes e convites', 'Lotes com período de venda; convidados fora da página.', () => `
