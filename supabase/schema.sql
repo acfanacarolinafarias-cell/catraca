@@ -210,6 +210,10 @@ language sql stable security definer set search_path = public as $$
     join public.staff s on s.id = se.staff_id
     join public.events e on e.id = se.event_id
     where se.event_id = p_event and s.user_id = auth.uid() and e.organizer_id = s.organizer_id
+      -- A portaria só acessa eventos de hoje em diante (horário de Brasília). Eventos que começaram
+      -- há menos de 12 horas continuam liberados, para a entrada de quem chega depois da meia-noite.
+      and ((e.starts_at at time zone 'America/Sao_Paulo')::date >= (now() at time zone 'America/Sao_Paulo')::date
+           or e.starts_at > now() - interval '12 hours')
   );
 $$;
 
@@ -1008,6 +1012,27 @@ begin
                             'kind', t.kind, 'code', t.code);
 end $$;
 
+-- Desfaz uma entrada recém-liberada (ex.: meia-entrada sem documento). Só quem validou,
+-- até 10 minutos depois; o organizador e a administração podem a qualquer momento.
+create or replace function public.undo_check_in(p_code text, p_event uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare t public.tickets%rowtype; v_manager boolean;
+begin
+  v_manager := public.can_manage_event(p_event);
+  if not (v_manager or public.is_event_staff(p_event)) then
+    raise exception 'Você não tem permissão para alterar a entrada deste evento.';
+  end if;
+  select * into t from public.tickets where code = upper(trim(p_code)) and event_id = p_event for update;
+  if not found or t.checked_in_at is null then
+    return jsonb_build_object('status', 'not_checked');
+  end if;
+  if not v_manager and (t.checked_in_by is distinct from auth.uid() or t.checked_in_at < now() - interval '10 minutes') then
+    raise exception 'Só dá para desfazer a entrada que você mesmo liberou, em até 10 minutos.';
+  end if;
+  update public.tickets set checked_in_at = null, checked_in_by = null where id = t.id;
+  return jsonb_build_object('status', 'undone', 'code', t.code);
+end $$;
+
 -- Contagem da entrada e últimas validações (sem e-mails nem valores; só pedidos pagos)
 create or replace function public.checkin_stats(p_event uuid) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -1257,6 +1282,8 @@ revoke execute on function public.cancel_guest(uuid) from public, anon;
 grant execute on function public.cancel_guest(uuid) to authenticated;
 revoke execute on function public.check_in(text, uuid) from public, anon;
 grant execute on function public.check_in(text, uuid) to authenticated;
+revoke execute on function public.undo_check_in(text, uuid) from public, anon;
+grant execute on function public.undo_check_in(text, uuid) to authenticated;
 revoke execute on function public.checkin_stats(uuid) from public, anon;
 grant execute on function public.checkin_stats(uuid) to authenticated;
 

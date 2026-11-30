@@ -231,3 +231,25 @@ ol.steps li { margin: 6px 0; }
 .share-prev img[data-fmt="story"] { max-width: 220px; aspect-ratio: 9 / 16; }
 .gsi-btn { display: flex; justify-content: center; min-height: 44px; }
 .gsi-btn:empty { min-height: 0; }
+
+/* Portaria: resultado em tela cheia */
+#door-overlay:empty { display: none; }
+#door-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 20px; animation: doorIn .15s ease-out; }
+@keyframes doorIn { from { opacity: 0; transform: scale(.98); } }
+#door-overlay.door-ok { background: #0E7A43; color: #F4FFF8; }
+#door-overlay.door-meia { background: #FFC23D; color: #2A1F00; }
+#door-overlay.door-bad { background: #B3261E; color: #FFF5F4; }
+.door-box { width: 100%; max-width: 560px; text-align: center; display: grid; gap: 10px; }
+.door-icon { font: 800 96px/1 var(--font-display); margin: 0 auto; width: 150px; height: 150px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.18); }
+#door-overlay.door-meia .door-icon { background: rgba(42,31,0,.12); }
+.door-box h2 { font: 800 clamp(2rem, 7vw, 3rem)/1.05 var(--font-display); margin: 6px 0 0; color: inherit; }
+.door-who { font-size: 1.5rem; font-weight: 700; margin: 0; }
+.door-sub { font-size: 1.05rem; margin: 0; opacity: .92; }
+.door-docs { text-align: left; background: rgba(255,255,255,.55); border-radius: 14px; padding: 14px 16px 14px 34px; margin: 6px 0 0; font-size: 1.05rem; line-height: 1.45; }
+.door-actions { display: grid; gap: 10px; margin-top: 14px; }
+.door-btn { font: 700 1.25rem var(--font-body); padding: 20px; border-radius: 16px; border: 0; cursor: pointer; background: rgba(255,255,255,.95); color: #121A33; min-height: 64px; }
+#door-overlay.door-meia .door-btn.go { background: #0E7A43; color: #fff; }
+.door-btn.ghost { background: transparent; color: inherit; border: 2px solid currentColor; font-size: 1.05rem; padding: 14px; min-height: 52px; }
+.door-timer { height: 6px; border-radius: 3px; background: rgba(255,255,255,.25); overflow: hidden; margin-top: 8px; }
+.door-timer i { display: block; height: 100%; background: rgba(255,255,255,.9); animation: doorTimer 2.8s linear forwards; }
+@keyframes doorTimer { from { width: 100%; } to { width: 0; } }
