@@ -1664,7 +1664,7 @@ async function mCheckin(ev, header) {
     const recent = stats.recent || [];
     const mine = stats.scope === 'mine';
     el.innerHTML = (mine
-      ? `<h2>Você liberou ${num(stats.mine)} ${stats.mine === 1 ? 'entrada' : 'entradas'}</h2><p class="note">Suas últimas ${num(Math.min(10, recent.length) || 10)} leituras. As de outras pessoas da portaria não aparecem aqui.</p>`
+      ? `<h2>Você liberou ${num(stats.mine)} ${stats.mine === 1 ? 'entrada' : 'entradas'}</h2>${stats.sectors ? `<p><span class="label">Você lê somente</span> ${stats.sectors.map(n => `<span class="chip accent">${esc(n)}</span>`).join(' ')}</p>` : ''}<p class="note">Suas últimas ${num(Math.min(10, recent.length) || 10)} leituras. As de outras pessoas da portaria não aparecem aqui.</p>`
       : `<h2>${num(stats.used)} de ${num(stats.total)} entradas</h2>
       <div class="bar"><i style="width:${stats.total ? Math.round(stats.used / stats.total * 100) : 0}%"></i></div>`) + `
       ${recent.length ? `<div class="tablewrap"><table><thead><tr><th>Código</th><th>Nome</th><th>Hora</th></tr></thead><tbody>
@@ -1715,6 +1715,7 @@ async function mCheckin(ev, header) {
       return;
     }
     if (st === 'used') return screen('bad', '✕', 'Ingresso já utilizado', `<p class="door-who">Entrou em ${esc(fmtShort(data.at))}</p><p class="door-sub">${esc(data.buyer || '')} · <span class="mono">${esc(data.code)}</span></p>`, nextBtn());
+    if (st === 'other_sector') return screen('bad', '✕', 'Outro setor', `<p class="door-who">Ingresso de: ${esc(data.sector || '')}</p><p class="door-sub">Esta entrada não lê esse setor. Encaminhe a pessoa para a entrada certa.</p>`, nextBtn());
     if (st === 'other_event') return screen('bad', '✕', 'Não vale para este evento', '<p class="door-sub">Este ingresso não pertence a este evento. Oriente a pessoa a conferir o ingresso.</p>', nextBtn());
     if (st === 'not_paid') return screen('bad', '✕', 'Pagamento não confirmado', `<p class="door-sub">O pedido de <span class="mono">${esc(data.code)}</span> não está pago. A pessoa pode conferir em “Meus ingressos”.</p>`, nextBtn());
     if (st === 'error') return screen('bad', '✕', 'Não foi possível validar', `<p class="door-sub">${esc(errMsg(error))}</p>`, nextBtn('Tentar a próxima'));
@@ -1846,8 +1847,8 @@ async function vTeam(orgId) {
   else org = me.organizers.find(o => !orgId || o.id === orgId);
   if (!org) return vMessage('Sem acesso', 'Só o organizador e a administração gerenciam a equipe de portaria.');
   const [evs, staff] = await Promise.all([
-    sb.from('events').select('id,name,starts_at').eq('organizer_id', org.id).order('starts_at', { ascending: false }).then(must),
-    sb.from('staff').select('id,name,email,user_id,staff_events(event_id)').eq('organizer_id', org.id).order('name').then(must)
+    sb.from('events').select('id,name,starts_at,ticket_types(id,name,hidden,sort)').eq('organizer_id', org.id).order('starts_at', { ascending: false }).then(must),
+    sb.from('staff').select('id,name,email,user_id,staff_events(event_id,ticket_type_ids)').eq('organizer_id', org.id).order('name').then(must)
   ]);
   const armed = new Set();
   const back = isAdmin() && orgId ? `#/admin/organizador/${esc(org.id)}` : '#/painel';
@@ -1867,11 +1868,21 @@ async function vTeam(orgId) {
   <div class="panel"><h2>${num(staff.length)} pessoa${staff.length === 1 ? '' : 's'} na equipe</h2>
     ${staff.length ? staff.map(s => {
       const on = new Set((s.staff_events || []).map(x => x.event_id));
+      const secs = Object.fromEntries((s.staff_events || []).map(x => [x.event_id, x.ticket_type_ids || null]));
+      // Setores (lotes) que a pessoa lê em cada evento liberado. Nenhum marcado = todos.
+      const sectorBox = e => {
+        const lots = sortTypes(e.ticket_types || []); if (lots.length < 2) return '';
+        const sel = secs[e.id];
+        return `<div class="sectors"><span class="label">Setores que ${esc(s.name.split(' ')[0])} lê em ${esc(e.name)}</span><div class="row" style="gap:4px 14px">
+          <label class="check"><input type="checkbox" data-change="sec-all" data-staff="${esc(s.id)}" data-event="${esc(e.id)}" ${sel ? '' : 'checked'}> Todos</label>
+          ${lots.map(t => `<label class="check"><input type="checkbox" data-change="sec" data-staff="${esc(s.id)}" data-event="${esc(e.id)}" value="${esc(t.id)}" ${sel && sel.includes(t.id) ? 'checked' : ''}> ${esc(t.name)}${t.hidden ? ' <span class="note">(convidados)</span>' : ''}</label>`).join('')}</div></div>`;
+      };
       return `<div class="evrow" style="display:grid;gap:10px;padding:14px 0;border-top:1px solid var(--line)">
         <div class="row between"><div><b>${esc(s.name)}</b> ${s.user_id ? '<span class="chip ok">Conta ativa</span>' : '<span class="chip">Aguardando cadastro</span>'}<div class="note">${esc(s.email)}</div></div>
           <button class="btn small danger" data-act="del" data-id="${esc(s.id)}">Remover da equipe</button></div>
         ${evs.length ? `<div class="row" style="gap:6px 18px">${evs.map(e => `<label class="check"><input type="checkbox" data-change="ev" data-staff="${esc(s.id)}" data-event="${esc(e.id)}" ${on.has(e.id) ? 'checked' : ''}> ${esc(e.name)} <span class="note">${esc(fmtShort(e.starts_at))}</span></label>`).join('')}</div>`
           : '<p class="note">Você ainda não tem eventos para liberar.</p>'}
+        ${evs.filter(e => on.has(e.id)).map(sectorBox).join('')}
       </div>`;
     }).join('') : '<p class="note">Ninguém na equipe ainda.</p>'}
   </div>`, {
@@ -1883,6 +1894,22 @@ async function vTeam(orgId) {
       el.disabled = false;
       if (error) { el.checked = !el.checked; return toast(errMsg(error), 'bad'); }
       toast(el.checked ? 'Acesso liberado para este evento.' : 'Acesso removido deste evento.');
+      vTeam(orgId);
+    },
+    'change:sec-all': async el => {
+      if (!el.checked) { el.checked = true; return toast('Para limitar, marque os setores desejados.'); }
+      const { error } = await sb.from('staff_events').update({ ticket_type_ids: null }).eq('staff_id', el.dataset.staff).eq('event_id', el.dataset.event);
+      if (error) return toast(errMsg(error), 'bad');
+      toast('Lê todos os setores deste evento.'); vTeam(orgId);
+    },
+    'change:sec': async el => {
+      const box = el.closest('.sectors');
+      const ids = [...box.querySelectorAll('input[data-change="sec"]:checked')].map(i => i.value);
+      const all = box.querySelectorAll('input[data-change="sec"]').length;
+      const { error } = await sb.from('staff_events').update({ ticket_type_ids: ids.length && ids.length < all ? ids : null }).eq('staff_id', el.dataset.staff).eq('event_id', el.dataset.event);
+      if (error) { el.checked = !el.checked; return toast(errMsg(error), 'bad'); }
+      box.querySelector('[data-change="sec-all"]').checked = !(ids.length && ids.length < all);
+      toast(ids.length && ids.length < all ? 'Setores atualizados.' : 'Lê todos os setores deste evento.');
     },
     del: async b => {
       if (!armed.has(b.dataset.id)) { armed.add(b.dataset.id); b.classList.add('armed'); b.textContent = 'Clique de novo para remover'; return; }
