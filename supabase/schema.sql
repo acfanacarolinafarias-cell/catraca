@@ -1037,20 +1037,37 @@ end $$;
 create or replace function public.checkin_stats(p_event uuid) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if not (public.can_manage_event(p_event) or public.is_event_staff(p_event)) then
+  -- Organizador e administração: contagem geral e as últimas leituras de todos.
+  if public.can_manage_event(p_event) then
+    return jsonb_build_object(
+      'scope', 'all',
+      'total', (select count(*) from public.tickets t join public.orders o on o.id = t.order_id
+                where t.event_id = p_event and o.status = 'confirmed'),
+      'used',  (select count(*) from public.tickets t join public.orders o on o.id = t.order_id
+                where t.event_id = p_event and o.status = 'confirmed' and t.checked_in_at is not null),
+      'recent', coalesce((
+        select jsonb_agg(r order by r.at desc) from (
+          select t.code, o.buyer_name as buyer, t.type_name as type, t.kind, t.checked_in_at as at
+          from public.tickets t join public.orders o on o.id = t.order_id
+          where t.event_id = p_event and t.checked_in_at is not null
+          order by t.checked_in_at desc limit 30
+        ) r), '[]'::jsonb)
+    );
+  end if;
+  -- Portaria: só o que este login registrou (as 10 últimas) e quantas entradas ele mesmo liberou.
+  if not public.is_event_staff(p_event) then
     raise exception 'Você não tem permissão para ver a entrada deste evento.';
   end if;
   return jsonb_build_object(
-    'total', (select count(*) from public.tickets t join public.orders o on o.id = t.order_id
-              where t.event_id = p_event and o.status = 'confirmed'),
-    'used',  (select count(*) from public.tickets t join public.orders o on o.id = t.order_id
-              where t.event_id = p_event and o.status = 'confirmed' and t.checked_in_at is not null),
+    'scope', 'mine',
+    'mine', (select count(*) from public.tickets t
+             where t.event_id = p_event and t.checked_in_by = auth.uid() and t.checked_in_at is not null),
     'recent', coalesce((
       select jsonb_agg(r order by r.at desc) from (
         select t.code, o.buyer_name as buyer, t.type_name as type, t.kind, t.checked_in_at as at
         from public.tickets t join public.orders o on o.id = t.order_id
-        where t.event_id = p_event and t.checked_in_at is not null
-        order by t.checked_in_at desc limit 30
+        where t.event_id = p_event and t.checked_in_at is not null and t.checked_in_by = auth.uid()
+        order by t.checked_in_at desc limit 10
       ) r), '[]'::jsonb)
   );
 end $$;

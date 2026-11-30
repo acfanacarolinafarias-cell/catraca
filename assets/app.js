@@ -1530,11 +1530,14 @@ async function mCheckin(ev, header) {
   const drawStats = () => {
     const el = document.getElementById('ci-stats'); if (!el) return;
     const recent = stats.recent || [];
-    el.innerHTML = `<h2>${num(stats.used)} de ${num(stats.total)} entradas</h2>
-      <div class="bar"><i style="width:${stats.total ? Math.round(stats.used / stats.total * 100) : 0}%"></i></div>
+    const mine = stats.scope === 'mine';
+    el.innerHTML = (mine
+      ? `<h2>Você liberou ${num(stats.mine)} ${stats.mine === 1 ? 'entrada' : 'entradas'}</h2><p class="note">Suas últimas ${num(Math.min(10, recent.length) || 10)} leituras. As de outras pessoas da portaria não aparecem aqui.</p>`
+      : `<h2>${num(stats.used)} de ${num(stats.total)} entradas</h2>
+      <div class="bar"><i style="width:${stats.total ? Math.round(stats.used / stats.total * 100) : 0}%"></i></div>`) + `
       ${recent.length ? `<div class="tablewrap"><table><thead><tr><th>Código</th><th>Nome</th><th>Hora</th></tr></thead><tbody>
         ${recent.map(t => `<tr><td class="mono">${esc(t.code)}</td><td>${esc(t.buyer)}</td><td>${esc(fmtShort(t.at))}</td></tr>`).join('')}</tbody></table></div>`
-      : '<p class="note">Ninguém entrou ainda.</p>'}`;
+      : `<p class="note">${mine ? 'Você ainda não registrou nenhuma entrada.' : 'Ninguém entrou ainda.'}</p>`}`;
   };
   const refreshStats = async () => { const { data } = await sb.rpc('checkin_stats', { p_event: ev.id }); if (data) { stats = data; drawStats(); } };
 
