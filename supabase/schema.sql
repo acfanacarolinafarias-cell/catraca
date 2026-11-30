@@ -1159,6 +1159,20 @@ begin
   );
 end $$;
 
+-- Evento gratuito não tem cupom de desconto (não há o que descontar).
+create or replace function public.coupons_free_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.events where id = new.event_id and free_only)
+     or not exists (select 1 from public.ticket_types where event_id = new.event_id and price > 0) then
+    raise exception 'Eventos gratuitos não têm cupom de desconto.';
+  end if;
+  return new;
+end $$;
+drop trigger if exists coupons_free_guard on public.coupons;
+create trigger coupons_free_guard before insert on public.coupons
+  for each row execute function public.coupons_free_guard();
+
 -- ---------- Regras de acesso (RLS) ----------
 
 alter table public.profiles     enable row level security;
@@ -1217,7 +1231,9 @@ create or replace view public.ticket_types_public with (security_barrier = true)
          t.sales_start, t.sales_end, t.show_remaining,
          case when t.show_remaining then t.capacity end as capacity,
          case when t.show_remaining then t.sold end     as sold,
-         (t.sold >= t.capacity)                         as sold_out
+         (t.sold >= t.capacity)                         as sold_out,
+         -- quanto dá para comprar agora (no máximo 10, o limite por lote em cada compra)
+         least(greatest(t.capacity - t.sold, 0), 10)    as available
   from public.ticket_types t
   join public.events e on e.id = t.event_id
   where not t.hidden and (e.published or public.can_manage_event(e.id) or public.is_event_staff(e.id));
