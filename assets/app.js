@@ -932,14 +932,14 @@ async function vMyTickets(sub) {
   if (sub === 'cancelados') {
     return mount(`<div><a class="linkbtn" href="#/meus-ingressos">← Meus ingressos</a></div>` + head('Pedidos cancelados', 'Pedidos cancelados, devolvidos ou que venceram sem pagamento. Eles não têm ingressos válidos.')
       + (closed.length ? `<div class="panel"><div class="tablewrap"><table><thead><tr><th>Evento</th><th>Pedido</th><th>Data</th><th class="num">Valor</th><th>Situação</th></tr></thead><tbody>
-        ${closed.map(o => `<tr><td><b>${esc(o.events?.name || '')}</b><br><span class="note">${esc(fmtShort(o.events?.starts_at))}</span></td><td class="mono">${esc(o.code)}</td><td>${esc(fmtShort(o.created_at))}</td><td class="num">${money(o.total)}</td><td>${statusChip(o.status)}</td></tr>`).join('')}
+        ${closed.map(o => `<tr><td><b>${esc(o.events?.name || 'Evento fora do ar')}</b>${o.events?.starts_at ? `<br><span class="note">${esc(fmtShort(o.events.starts_at))}</span>` : ''}</td><td class="mono">${esc(o.code)}</td><td>${esc(fmtShort(o.created_at))}</td><td class="num">${money(o.total)}</td><td>${statusChip(o.status)}</td></tr>`).join('')}
         </tbody></table></div></div>` : '<div class="empty"><h2>Nenhum pedido cancelado</h2><p>Tudo certo por aqui.</p></div>'));
   }
 
   // Agrupa por evento
   const byEv = new Map();
   // Evento que saiu do ar (despublicado) continua na carteira, com os ingressos
-  for (const o of active) { const k = o.events?.id || o.event_id || 'x'; if (!byEv.has(k)) byEv.set(k, { ev: o.events || { id: k, name: 'Evento', starts_at: o.created_at }, orders: [] }); byEv.get(k).orders.push(o); }
+  for (const o of active) { const k = o.events?.id || o.event_id || 'x'; if (!byEv.has(k)) byEv.set(k, { ev: o.events || { id: k, name: 'Evento fora do ar', starts_at: o.created_at }, orders: [] }); byEv.get(k).orders.push(o); }
   const groups = [...byEv.values()];
   const past = g => isPast(g.ev);
   const cancBtn = closed.length ? `<p style="margin-top:8px"><a class="btn" href="#/meus-ingressos/cancelados">Ver pedidos cancelados (${num(closed.length)})</a></p>` : '';
