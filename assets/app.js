@@ -551,7 +551,7 @@ function passList(tickets) {
     </div>`).join('')}</div>`;
 }
 
-const ORDER_FIELDS = 'id,code,status,expires_at,payment_method,subtotal,fee,payment_fee,total,created_at,buyer_name,events(id,name,starts_at,venue,city),tickets(code,type_name,kind,checked_in_at)';
+const ORDER_FIELDS = 'id,event_id,code,status,expires_at,payment_method,subtotal,fee,payment_fee,total,created_at,buyer_name,events(id,name,starts_at,venue,city),tickets(code,type_name,kind,checked_in_at)';
 const ORDER_STATUS = {
   pending: ['Aguardando pagamento', ''], confirmed: ['Pago', 'ok'], expired: ['Reserva expirada', 'bad'], canceled: ['Cancelado', 'bad'],
   refunded: ['Estornado', 'bad'], refund_needed: ['Pago fora do prazo · devolução pendente', 'bad']
@@ -938,7 +938,8 @@ async function vMyTickets(sub) {
 
   // Agrupa por evento
   const byEv = new Map();
-  for (const o of active) { const k = o.events?.id; if (!byEv.has(k)) byEv.set(k, { ev: o.events || {}, orders: [] }); byEv.get(k).orders.push(o); }
+  // Evento que saiu do ar (despublicado) continua na carteira, com os ingressos
+  for (const o of active) { const k = o.events?.id || o.event_id || 'x'; if (!byEv.has(k)) byEv.set(k, { ev: o.events || { id: k, name: 'Evento', starts_at: o.created_at }, orders: [] }); byEv.get(k).orders.push(o); }
   const groups = [...byEv.values()];
   const past = g => isPast(g.ev);
   const cancBtn = closed.length ? `<p style="margin-top:8px"><a class="btn" href="#/meus-ingressos/cancelados">Ver pedidos cancelados (${num(closed.length)})</a></p>` : '';
@@ -995,7 +996,7 @@ async function vMyTickets(sub) {
         <h3>${esc(ev.name)}</h3><div class="meta">${esc(ev.venue || '')}${ev.city ? ' · ' + esc(ev.city) : ''}</div>
         <div class="tfoot"><div class="from">${used ? `${num(used)} de ${num(tks.length)} utilizado${used === 1 ? '' : 's'}` : 'seus ingressos'}<strong>${num(tks.length)} ingresso${tks.length === 1 ? '' : 's'}</strong></div><span class="btn small">Abrir</span></div></div></a>`;
   };
-  const next = groups.filter(g => !past(g)).sort((a, b) => a.ev.starts_at.localeCompare(b.ev.starts_at)), done = groups.filter(past);
+  const next = groups.filter(g => !past(g)).sort((a, b) => String(a.ev.starts_at).localeCompare(String(b.ev.starts_at))), done = groups.filter(past);
   mount(head('Meus ingressos', 'Toque num evento para ver os ingressos com QR Code.')
     + (next.length ? `<h2>Próximos</h2><div class="grid">${next.map(card).join('')}</div>` : '')
     + (done.length ? `<h2 style="margin-top:24px">Já aconteceram</h2><div class="grid">${done.map(card).join('')}</div>` : '')
