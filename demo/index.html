@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catraca · Demonstração</title>
+<meta name="description" content="Veja como funciona a Catraca: venda de ingressos, entrada com QR Code e painel do organizador.">
+<meta property="og:title" content="Catraca · Demonstração">
+<meta property="og:description" content="Do ingresso vendido à entrada liberada, tudo no celular.">
+<link rel="icon" type="image/svg+xml" href="../assets/icons/icon.svg">
+<link rel="icon" type="image/png" sizes="64x64" href="../assets/icons/favicon-64.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../assets/icons/apple-touch-icon.png?v=2">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* VOICE: confiante e direta, como a própria Catraca vendendo para um organizador.
+   IDEA: um bilhete de entrada; a demo é um celular que passa pela catraca nas três pontas.
+   PICTURE: o celular com a tela real do sistema, grande, ao lado do roteiro da visita.
+   COLOUR and TYPE: azul Catraca #3346F0 dominante, amarelo de canhoto #FFC23D como acento; Bricolage (marca) + Inter.
+   LAYOUT: faixa azul com roteiro à esquerda e celular à direita; empilha abaixo de 860px; contato no fim. */
+:root{color-scheme:light dark;--bg:light-dark(#EDF0F7,#0E1224);--ink:light-dark(#121A33,#E9ECF8);--muted:light-dark(#59627E,#A7AEC6);--card:light-dark(#FBFBFD,#171C33);--line:light-dark(#D4D9E6,#2A3150);--blue:#3346F0;--deep:#2433C7;--stub:#FFC23D;--onstub:#2A1F00;--ok:#0E7A43;--bad:#B3261E}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.disp{font-family:"Bricolage Grotesque",Inter,sans-serif;line-height:1.05;text-wrap:balance}
+button{font:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:3px solid var(--stub);outline-offset:2px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px max(5vw,16px);background:var(--blue);color:#FBFBFD}
+.brand{display:flex;align-items:center;gap:10px;font:800 20px "Bricolage Grotesque",sans-serif}
+.mark{width:30px;height:30px;border-radius:8px;background:#FBFBFD;display:grid;place-items:center}
+.tag{font-size:13px;background:rgba(255,255,255,.16);padding:4px 10px;border-radius:99px}
+.hero{background:linear-gradient(160deg,var(--blue),var(--deep));color:#FBFBFD;padding:clamp(24px,4vw,56px) max(5vw,16px) clamp(32px,5vw,72px)}
+.wrap{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:clamp(24px,5vw,72px);align-items:start}
+.hero h1{font-size:clamp(32px,4.6vw,50px);margin:0 0 12px}
+.hero p.lead{font-size:17px;color:#DDE2FF;margin:0 0 22px;max-width:56ch}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.tabs button{border:2px solid rgba(255,255,255,.35);background:transparent;color:#FBFBFD;padding:10px 16px;border-radius:12px;font-weight:600;min-height:44px}
+.tabs button[aria-selected=true]{background:#FBFBFD;color:var(--blue);border-color:#FBFBFD}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.steps button{width:100%;text-align:left;display:grid;grid-template-columns:34px 1fr;gap:12px;align-items:start;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#FBFBFD}
+.steps button .n{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.16);font-weight:700}
+.steps button b{display:block;font-size:16px}.steps button span.t{font-size:14px;color:#D2D8FF}
+.steps button[aria-current=step]{background:#FBFBFD;color:var(--ink)}.steps button[aria-current=step] .n{background:var(--stub);color:var(--onstub)}.steps button[aria-current=step] span.t{color:var(--muted)}
+.nav{display:flex;gap:8px;margin-top:14px}
+.nav button{flex:1;min-height:48px;border-radius:12px;border:0;font-weight:700;background:var(--stub);color:var(--onstub)}
+.nav button.sec{background:rgba(255,255,255,.14);color:#FBFBFD}
+.nav button:disabled{opacity:.4;cursor:default}
+.note{font-size:13px;color:#C9D0FF;margin-top:14px}
+/* celular */
+.phone{position:sticky;top:16px;width:100%;max-width:380px;justify-self:center;background:#0B0F22;border-radius:42px;padding:12px;box-shadow:0 30px 60px rgba(5,8,40,.45),inset 0 0 0 2px #2A3060}
+.screen{position:relative;height:min(740px,calc(100vh - 60px));min-height:600px;background:#EDF0F7;color:#121A33;border-radius:32px;overflow:hidden;display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 10px;background:#FBFBFD;border-bottom:1px solid #D4D9E6;font:800 16px "Bricolage Grotesque",sans-serif}
+.bar small{font:500 12px Inter,sans-serif;color:#59627E}
+.view{flex:1;overflow-y:auto;padding:14px;display:grid;gap:12px;align-content:start}
+.c{background:#FBFBFD;border:1px solid #D4D9E6;border-radius:16px;padding:14px}
+.c h3{font-size:18px;margin:0 0 4px}
+.m{font-size:13px;color:#59627E;margin:0}
+.ev{display:grid;grid-template-columns:62px 1fr;border-radius:16px;overflow:hidden;background:#FBFBFD;border:1px solid #D4D9E6;text-align:left;padding:0;color:inherit}
+.ev .st{background:var(--stub);color:var(--onstub);display:grid;place-items:center;text-align:center;padding:10px 4px;font-size:11px;font-weight:700;line-height:1.2}
+.ev .st b{font:800 26px "Bricolage Grotesque",sans-serif;display:block}
+.ev .bd{padding:10px 12px}.ev .bd h3{font-size:16px;margin:0 0 2px}
+.price{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid #E3E6EE}
+.lot:first-of-type{border-top:0}
+.qty{display:flex;align-items:center;gap:6px}
+.qty button{width:36px;height:36px;border-radius:10px;border:1px solid #D4D9E6;background:#fff;font-weight:700;color:#121A33}
+.qty output{width:22px;text-align:center;font-weight:700}
+.row{display:flex;justify-content:space-between;gap:8px;font-size:14px;padding:3px 0}.row.tot{font-weight:800;font-size:16px;border-top:1px solid #D4D9E6;margin-top:6px;padding-top:8px}
+.pbtn{width:100%;min-height:48px;border:0;border-radius:12px;background:var(--blue);color:#fff;font-weight:700}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}.seg button{min-height:44px;border-radius:10px;border:1px solid #D4D9E6;background:#fff;font-weight:600;color:#121A33}.seg button[aria-pressed=true]{border:2px solid var(--blue);color:var(--blue)}
+select{width:100%;min-height:44px;border-radius:10px;border:1px solid #D4D9E6;padding:0 10px;font:16px Inter,sans-serif;background:#fff;color:#121A33}
+.ok{background:#E3F5EB;color:var(--ok);border-radius:12px;padding:10px 12px;font-weight:600;font-size:14px}
+.tk{display:grid;grid-template-columns:96px 1fr;gap:12px;align-items:center;padding:10px;border:1px dashed #C4CAE0;border-radius:14px;background:#F6F7FB}
+.tk svg{width:96px;height:96px}.code{font:700 15px ui-monospace,Menlo,monospace;letter-spacing:.04em}
+.chip{display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:99px;background:#E3E6FF;color:var(--blue)}
+.share{background:linear-gradient(150deg,var(--blue),var(--deep));border-radius:18px;padding:18px;color:#fff;display:grid;gap:8px}
+.share .h{font:800 34px "Bricolage Grotesque",sans-serif;margin:0}.share .h i{color:var(--stub);font-style:normal}
+.stk{display:grid;grid-template-columns:1fr 78px;border-radius:12px;overflow:hidden;background:#FBFBFD;color:#121A33}
+.stk div:first-child{padding:10px 12px}.stk div:last-child{background:var(--stub);color:var(--onstub);display:grid;place-items:center;text-align:center;font-weight:700;font-size:11px;border-left:3px dashed rgba(42,31,0,.35)}
+.stk b.d{font:800 28px "Bricolage Grotesque",sans-serif;display:block}
+.cam{height:230px;border-radius:16px;background:#1B2140;position:relative;overflow:hidden;display:grid;place-items:center;color:#AEB6E0;font-size:13px}
+.cam::after{content:"";position:absolute;width:150px;height:150px;border:3px solid var(--stub);border-radius:18px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
+.sim{display:grid;grid-template-columns:1fr 1fr;gap:6px}.sim button{min-height:44px;border-radius:10px;border:1px solid #D4D9E6;background:#fff;font-size:13px;font-weight:600;color:#121A33}
+.door{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px;gap:8px;z-index:5}
+.door.on{display:flex}.door.g{background:var(--ok);color:#F4FFF8}.door.y{background:var(--stub);color:var(--onstub)}.door.r{background:var(--bad);color:#FFF5F4}
+.door .ic{width:96px;height:96px;border-radius:50%;background:rgba(255,255,255,.2);display:grid;place-items:center;font:800 54px "Bricolage Grotesque",sans-serif}
+.door h2{font-size:28px;margin:4px 0 0}.door .w{font-size:18px;font-weight:700;margin:0}.door .s{font-size:14px;margin:0;opacity:.92}
+.door ul{text-align:left;background:rgba(255,255,255,.55);border-radius:12px;padding:10px 12px 10px 28px;margin:4px 0;font-size:13px;line-height:1.4}
+.door button{width:100%;min-height:52px;border-radius:14px;border:0;font-weight:700;font-size:16px;background:rgba(255,255,255,.95);color:#121A33}
+.door.y button.go{background:var(--ok);color:#fff}.door button.gh{background:transparent;border:2px solid currentColor;color:inherit;min-height:44px;font-size:14px}
+.timer{width:100%;height:5px;border-radius:3px;background:rgba(255,255,255,.25);overflow:hidden}.timer i{display:block;height:100%;background:#fff;animation:tm 2.8s linear forwards}
+@keyframes tm{from{width:100%}to{width:0}}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px}.kpi{background:#FBFBFD;border:1px solid #D4D9E6;border-radius:14px;padding:12px}.kpi b{display:block;font:800 24px "Bricolage Grotesque",sans-serif;font-variant-numeric:tabular-nums}.kpi span{font-size:12px;color:#59627E}
+.bars{display:grid;gap:6px;margin-top:6px}.br{display:grid;grid-template-columns:40px 1fr 34px;gap:8px;align-items:center;font-size:12px}.br div{height:12px;border-radius:6px;background:#E3E6FF;overflow:hidden}.br div i{display:block;height:100%;background:var(--blue)}.br span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;border-top:1px solid #E3E6EE;text-align:left}th{color:#59627E;font-weight:600;border-top:0}td.n,th.n{text-align:right}
+input.f{width:100%;min-height:44px;border-radius:10px;border:1px solid #D4D9E6;padding:0 10px;font:16px Inter,sans-serif;background:#fff;color:#121A33}
+.mail{background:#fff;border:1px solid #D4D9E6;border-radius:14px;overflow:hidden}.mail .hd{padding:10px 12px;border-bottom:1px solid #E3E6EE;font-size:12px;color:#59627E}.mail .bd{padding:12px;font-size:14px}
+.toast{position:absolute;left:14px;right:14px;bottom:14px;background:#121A33;color:#fff;border-radius:12px;padding:12px;font-size:14px;z-index:6;display:none}.toast.on{display:block}
+.contact{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.contact .in{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px;align-items:center}
+.contact h2{font-size:clamp(28px,3.4vw,40px);margin:0 0 8px}.contact p{color:var(--muted);margin:0}
+.cards{display:grid;gap:10px}.cards div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}.cards span{display:block;font-size:13px;color:var(--muted)}.cards b{font-size:18px;white-space:nowrap}
+@media(max-width:860px){.wrap{grid-template-columns:1fr}.phone{position:relative;top:0}.contact .in{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){.timer i{animation:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3346F0" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/><path d="M14 7v10" stroke-dasharray="2 2.2"/></svg></span>Catraca</div>
+  <span class="tag">Demonstração com dados fictícios</span>
+</header>
+
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1>Do ingresso vendido à entrada liberada, tudo no celular.</h1>
+      <p class="lead">Clique nas etapas e use o celular ao lado como se fosse de verdade. Veja o caminho de quem compra, de quem trabalha na portaria e de quem organiza.</p>
+      <div class="tabs" role="tablist" aria-label="Visões da demonstração">
+        <button role="tab" id="t-comprador" aria-selected="true" data-tab="comprador">Quem compra</button>
+        <button role="tab" id="t-portaria" aria-selected="false" data-tab="portaria">Portaria</button>
+        <button role="tab" id="t-organizador" aria-selected="false" data-tab="organizador">Quem organiza</button>
+      </div>
+      <ol class="steps" id="steps"></ol>
+      <div class="nav"><button class="sec" id="prev" type="button">Voltar</button><button id="next" type="button">Próxima etapa</button></div>
+      <p class="note">Evento, nomes e valores são fictícios. Os pagamentos de verdade são processados pelo Asaas, por Pix ou cartão.</p>
+    </div>
+    <div class="phone" aria-label="Celular de demonstração">
+      <div class="screen">
+        <div class="bar"><span>Catraca</span><small id="who">Ana · compradora</small></div>
+        <div class="view" id="view" aria-live="polite"></div>
+        <div class="door" id="door" role="alert"></div>
+        <div class="toast" id="toast"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="contact">
+  <div class="in">
+    <div><h2>Quer ver com o seu evento?</h2><p>Montamos a página do seu evento, os lotes e a equipe de portaria com você. Evento gratuito não paga nada.</p></div>
+    <div class="cards">
+      <div><span>WhatsApp</span><b>(41) 99869-6424</b></div>
+      <div><span>E-mail</span><b>catraca@aefetech.com.br</b></div>
+      <div><span>Site</span><a href="https://catraca.aefetech.com.br/"><b>catraca.aefetech.com.br</b></a></div>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const brl = v => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const EV = { name: 'Noite de Jazz no Largo', when: 'sábado, 13 de março · 20h', place: 'Largo da Ordem · Curitiba/PR' };
+const LOTS = [{ id: 'p', name: 'Pista · 1º lote', price: 60, half: true }, { id: 'm', name: 'Mesa para 4', price: 240, half: false }];
+const FEE = 0.10, PIX = 1.99, CARD = [[1, .0299], [6, .0349], [12, .0399]];
+const st = { tab: 'comprador', step: 0, q: { p: 2, pm: 1, m: 0 }, pay: 'pix', inst: 3, door: [], guests: [{ n: 'Marina Souza', e: 'marina@exemplo.com', o: 'Emitido', in: true }, { n: 'Rádio Cultura (link)', e: 'pauta@exemplo.com', o: 'Link', in: false }] };
+
+// QR de mentira (só ilustração), sempre igual para o mesmo código
+const qr = code => {
+  let h = 0; for (const c of code) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const rnd = () => (h = (h * 1103515245 + 12345) >>> 0) / 4294967296;
+  let r = ''; for (let y = 0; y < 25; y++) for (let x = 0; x < 25; x++) { const f = (x < 8 && y < 8) || (x > 16 && y < 8) || (x < 8 && y > 16); if (!f && rnd() > .52) r += `<rect x="${x}" y="${y}" width="1" height="1"/>`; }
+  const fp = (x, y) => `<rect x="${x}" y="${y}" width="7" height="7" fill="none" stroke="#121A33" stroke-width="1" transform="translate(.5 .5)"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3"/>`;
+  return `<svg viewBox="0 0 25 25" role="img" aria-label="QR Code ilustrativo"><g fill="#121A33">${r}${fp(0, 0)}${fp(18, 0)}${fp(0, 18)}</g></svg>`;
+};
+const totals = () => {
+  const sub = st.q.p * 60 + st.q.pm * 30 + st.q.m * 240, fee = Math.round(sub * FEE * 100) / 100;
+  const p = st.pay === 'pix' ? null : CARD.find(c => st.inst <= c[0])[1];
+  const pf = st.pay === 'pix' ? PIX : Math.round(((sub + fee) * p + .49) * 100) / 100;
+  return { sub, fee, pf, tot: sub + fee + pf, n: st.q.p + st.q.pm + st.q.m };
+};
+const toast = t => { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600); };
+
+const FLOWS = {
+  comprador: { who: 'Ana · compradora', steps: [
+    ['Escolhe o evento', 'A vitrine mostra os eventos à venda, com data e preço.', () => `
+      <p class="m">Próximos eventos</p>
+      ${[['SÁB', 13, 'MAR', EV.name, 'a partir de R$ 30,00'], ['SEX', 26, 'MAR', 'Feira de Artesanato do Centro', 'Grátis'], ['DOM', 4, 'ABR', 'Corrida Noturna 5 km', 'a partir de R$ 45,00']].map((e, i) => `
+      <button class="ev" type="button" data-go="1" ${i ? 'disabled' : ''}><div class="st">${e[0]}<b>${e[1]}</b>${e[2]}</div><div class="bd"><h3>${e[3]}</h3><p class="m">${e[4]}</p></div></button>`).join('')}
+      <p class="m">Toque em “${EV.name}”.</p>`],
+    ['Monta o pedido', 'Lotes com inteira e meia-entrada; o resumo já mostra as taxas.', () => { const t = totals(); return `
+      <div class="c"><span class="chip">Meia-entrada</span><h3 style="margin-top:6px">${EV.name}</h3><p class="m">${EV.when}<br>${EV.place}</p></div>
+      <div class="c">${[['p', 'Pista · 1º lote · inteira', 60], ['pm', 'Pista · 1º lote · meia', 30], ['m', 'Mesa para 4', 240]].map(l => `
+        <div class="lot"><div><b style="font-size:14px">${l[1]}</b><div class="price">${brl(l[2])}</div></div><div class="qty"><button type="button" data-q="${l[0]}" data-d="-1" aria-label="Menos ${l[1]}">−</button><output>${st.q[l[0]]}</output><button type="button" data-q="${l[0]}" data-d="1" aria-label="Mais ${l[1]}">+</button></div></div>`).join('')}</div>
+      <div class="c"><div class="row"><span>${t.n} ingresso${t.n === 1 ? '' : 's'}</span><span class="price">${brl(t.sub)}</span></div><div class="row"><span>Taxa de serviço (10%)</span><span class="price">${brl(t.fee)}</span></div></div>
+      <button class="pbtn" type="button" data-go="2" ${t.n ? '' : 'disabled'}>Continuar</button>`; }],
+    ['Paga com Pix ou cartão', 'No cartão, cada opção de parcela já aparece com o valor.', () => { const t = totals(); return `
+      <div class="c"><div class="seg"><button type="button" data-pay="pix" aria-pressed="${st.pay === 'pix'}">Pix</button><button type="button" data-pay="card" aria-pressed="${st.pay === 'card'}">Cartão</button></div>
+      ${st.pay === 'card' ? `<label class="m" for="inst" style="display:block;margin:10px 0 4px">Parcelas</label><select id="inst">${Array.from({ length: 6 }, (_, i) => i + 1).map(n => { st.inst === n; const tt = (() => { const s = st.inst; st.inst = n; const r = totals(); st.inst = s; return r; })(); return `<option value="${n}" ${n === st.inst ? 'selected' : ''}>${n}× de ${brl(tt.tot / n)}${n === 1 ? ' (à vista)' : ''}</option>`; }).join('')}</select>` : ''}</div>
+      <div class="c"><div class="row"><span>Ingressos</span><span class="price">${brl(t.sub)}</span></div><div class="row"><span>Taxa de serviço</span><span class="price">${brl(t.fee)}</span></div><div class="row"><span>Tarifa do ${st.pay === 'pix' ? 'Pix' : 'cartão'}</span><span class="price">${brl(t.pf)}</span></div><div class="row tot"><span>Total</span><span class="price">${brl(t.tot)}</span></div></div>
+      <button class="pbtn" type="button" data-go="3">${st.pay === 'pix' ? 'Gerar Pix' : 'Pagar com cartão'}</button>
+      <p class="m">Os lugares ficam reservados enquanto a pessoa paga.</p>`; }],
+    ['Recebe o ingresso', 'Na hora: QR Code no celular e confirmação por e-mail.', () => { const t = totals(); const codes = Array.from({ length: t.n }, (_, i) => 'K7QX4M-' + (i + 1)); return `
+      <div class="ok">Pagamento aprovado. Pedido K7QX4M confirmado.</div>
+      ${codes.slice(0, 3).map((c, i) => `<div class="tk">${qr(c)}<div><div class="code">${c}</div><p class="m">${i < st.q.p ? 'Pista · inteira' : i < st.q.p + st.q.pm ? 'Pista · meia-entrada' : 'Mesa para 4'}</p></div></div>`).join('')}
+      ${codes.length > 3 ? `<p class="m">e mais ${codes.length - 3} ingresso(s)</p>` : ''}
+      <p class="m">Também ficam em “Meus ingressos”, organizados por evento, e o site pode ser salvo na tela inicial como app.</p>`; }],
+    ['Convida os amigos', 'Cartão pronto para status e stories, com o link do evento.', () => `
+      <div class="share"><span style="font-weight:700">Catraca</span><p class="h">Tô dentro<i>.</i></p><span style="font-size:13px;color:#DDE2FF">Ana garantiu o ingresso para</span>
+        <div class="stk"><div><b style="font:800 18px 'Bricolage Grotesque',sans-serif">${EV.name}</b><p class="m">${EV.place}</p></div><div>SÁB<b class="d">13</b>MAR</div></div>
+        <b style="font-family:'Bricolage Grotesque',sans-serif;font-size:18px">Vem também?</b></div>
+      <div class="seg"><button type="button" data-toast="Abre o menu do celular com a imagem e o link do evento.">WhatsApp</button><button type="button" data-toast="A imagem é salva e o link do evento fica copiado.">Baixar imagem</button></div>
+      <p class="m">O cartão nunca mostra o QR Code: o ingresso continua só com quem comprou.</p>`]
+  ] },
+  portaria: { who: 'Equipe da portaria', steps: [
+    ['Abre o evento do dia', 'A equipe só vê os eventos de hoje em diante.', () => `
+      <div class="c"><span class="chip">Hoje</span><h3 style="margin-top:6px">${EV.name}</h3><p class="m">${EV.when}</p></div>
+      <div class="kpis"><div class="kpi"><b>${312 + st.door.length}</b><span>já entraram</span></div><div class="kpi"><b>480</b><span>ingressos vendidos</span></div></div>
+      <button class="pbtn" type="button" data-go="1">Escanear QR Code</button>`],
+    ['Lê os ingressos', 'Simule as leituras: cada resultado ocupa a tela inteira.', () => `
+      <div class="cam">câmera do celular</div>
+      <p class="m">Simular a leitura de um ingresso:</p>
+      <div class="sim"><button type="button" data-scan="ok">Inteira válida</button><button type="button" data-scan="meia">Meia-entrada</button><button type="button" data-scan="used">Já utilizado</button><button type="button" data-scan="other">De outro evento</button></div>
+      <p class="m">Dois leitores no mesmo ingresso ao mesmo tempo: só um libera.</p>`],
+    ['Acompanha a entrada', 'Contagem e últimas leituras, sem lista impressa.', () => `
+      <div class="kpis"><div class="kpi"><b>${312 + st.door.length}</b><span>entraram</span></div><div class="kpi"><b>${480 - 312 - st.door.length}</b><span>faltam</span></div></div>
+      <div class="c"><table><tr><th>Código</th><th>Nome</th><th class="n">Hora</th></tr>${[...st.door.slice().reverse(), ['K7QX4M-1', 'Ana Lima', '20:41'], ['B3HN8R-2', 'Rafael Dias', '20:40'], ['Q9TW2C-1', 'Júlia Prado', '20:39']].slice(0, 6).map(r => `<tr><td class="code" style="font-size:12px">${r[0]}</td><td>${r[1]}</td><td class="n">${r[2]}</td></tr>`).join('')}</table></div>`]
+  ] },
+  organizador: { who: 'Organização', steps: [
+    ['Acompanha as vendas', 'Painel com vendas, ingressos e o que vai para a sua conta.', () => `
+      <div class="kpis"><div class="kpi"><b>480</b><span>ingressos vendidos</span></div><div class="kpi"><b>R$ 27.360</b><span>a receber</span></div><div class="kpi"><b>212</b><span>pedidos</span></div><div class="kpi"><b>32</b><span>vagas restantes</span></div></div>
+      <div class="c"><b style="font-size:14px">Vendas por dia</b><div class="bars">${[['seg', 34], ['ter', 41], ['qua', 58], ['qui', 77], ['sex', 112], ['sáb', 158]].map(d => `<div class="br"><span>${d[0]}</span><div><i style="width:${d[1] / 158 * 100}%"></i></div><span>${d[1]}</span></div>`).join('')}</div></div>
+      <p class="m">Valores e volume fictícios, só para ilustrar.</p>`],
+    ['Cuida dos lotes e convites', 'Lotes com período de venda; convidados fora da página.', () => `
+      <div class="c"><table><tr><th>Lote</th><th class="n">Vendidos</th></tr><tr><td>Pista · 1º lote<br><span class="m">até 20/02 ou acabar</span></td><td class="n">300/300</td></tr><tr><td>Pista · 2º lote</td><td class="n">148/180</td></tr><tr><td>Mesa para 4</td><td class="n">32/32</td></tr><tr><td>Convidados <span class="chip">cortesia</span></td><td class="n">${st.guests.length}/20</td></tr></table></div>
+      <form class="c" id="gform"><b style="font-size:14px">Emitir convite</b><input class="f" name="n" placeholder="Nome do convidado" required style="margin-top:8px"><input class="f" name="e" type="email" placeholder="E-mail" required style="margin-top:6px"><button class="pbtn" style="margin-top:8px">Emitir convite</button></form>
+      <div class="c"><table><tr><th>Convidado</th><th>Origem</th><th>Entrada</th></tr>${st.guests.map(g => `<tr><td>${g.n.replace(/[<>&]/g, '')}</td><td>${g.o}</td><td>${g.in ? 'Entrou' : 'Ainda não'}</td></tr>`).join('')}</table></div>`],
+    ['Recebe o resumo do dia', 'Todo dia às 8h, só quando houve venda.', () => `
+      <div class="mail"><div class="hd">De: Catraca &lt;catraca@aefetech.com.br&gt;<br>Assunto: Vendas de 12/03 · 158 ingressos</div>
+      <div class="bd"><b style="font:800 18px 'Bricolage Grotesque',sans-serif">Vendas de 12/03</b><p>Ontem você vendeu <b>158 ingressos</b> em 61 pedidos.</p>
+      <table><tr><th>Evento</th><th class="n">Ingr.</th><th class="n">A receber</th></tr><tr><td>${EV.name}</td><td class="n">158</td><td class="n">R$ 8.556</td></tr></table></div></div>
+      <p class="m">Também dá para exportar a lista de pedidos e de presença em planilha.</p>`]
+  ] }
+};
+
+const render = () => {
+  const f = FLOWS[st.tab];
+  document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === st.tab)));
+  $('steps').innerHTML = f.steps.map((s, i) => `<li><button type="button" data-step="${i}" ${i === st.step ? 'aria-current="step"' : ''}><span class="n">${i + 1}</span><span><b>${s[0]}</b><span class="t">${s[1]}</span></span></button></li>`).join('');
+  $('who').textContent = f.who;
+  $('view').innerHTML = f.steps[st.step][2]();
+  $('view').scrollTop = 0;
+  $('prev').disabled = st.step === 0 && st.tab === 'comprador';
+  $('next').textContent = st.step < f.steps.length - 1 ? 'Próxima etapa' : st.tab === 'organizador' ? 'Recomeçar' : 'Próxima visão';
+};
+const go = (tab, step) => { st.tab = tab; st.step = step; closeDoor(); render(); };
+const order = ['comprador', 'portaria', 'organizador'];
+const doorEl = $('door');
+const closeDoor = () => { clearTimeout(closeDoor.t); doorEl.className = 'door'; doorEl.innerHTML = ''; };
+const door = (cls, ic, title, body, btns) => { doorEl.className = 'door on ' + cls; doorEl.innerHTML = `<div class="ic">${ic}</div><h2>${title}</h2>${body}${btns}`; };
+const nextBtn = (t = 'Próxima leitura', c = '') => `<button type="button" class="${c}" data-door="next">${t}</button>`;
+const now = () => new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.tab) return go(d.tab, 0);
+  if (d.step) return go(st.tab, Number(d.step));
+  if (b.id === 'prev') return st.step > 0 ? go(st.tab, st.step - 1) : go(order[order.indexOf(st.tab) - 1], FLOWS[order[order.indexOf(st.tab) - 1]].steps.length - 1);
+  if (b.id === 'next') { const n = FLOWS[st.tab].steps.length; return st.step < n - 1 ? go(st.tab, st.step + 1) : go(order[(order.indexOf(st.tab) + 1) % 3], 0); }
+  if (d.go) return go(st.tab, Number(d.go));
+  if (d.q) { st.q[d.q] = Math.max(0, Math.min(10, st.q[d.q] + Number(d.d))); return render(); }
+  if (d.pay) { st.pay = d.pay; return render(); }
+  if (d.toast) return toast(d.toast);
+  if (d.scan) {
+    if (d.scan === 'ok') { st.door.push(['R2MD7P-1', 'Carlos Mendes', now()]); door('g', '✓', 'Entrada liberada', '<p class="w">Carlos Mendes</p><p class="s">Pista · 2º lote · R2MD7P-1</p><div class="timer"><i></i></div>', nextBtn()); closeDoor.t = setTimeout(closeDoor, 2800); return; }
+    if (d.scan === 'meia') { st.door.push(['K7QX4M-2', 'Ana Lima', now()]); return door('y', '!', 'Meia-entrada: confira o documento', '<p class="w">Ana Lima</p><ul><li><b>Estudante:</b> carteira estudantil (CIE)</li><li><b>60 anos ou mais:</b> documento com foto</li><li><b>Pessoa com deficiência:</b> cartão do BPC ou documento do INSS</li><li><b>Jovem de baixa renda:</b> ID Jovem e documento com foto</li></ul>', nextBtn('Documento conferido · próxima', 'go') + '<button type="button" class="gh" data-door="undo">Sem documento: não liberar</button>'); }
+    if (d.scan === 'used') return door('r', '✕', 'Ingresso já utilizado', '<p class="w">Entrou às 20:39</p><p class="s">Júlia Prado · Q9TW2C-1</p>', nextBtn());
+    return door('r', '✕', 'Não vale para este evento', '<p class="s">Este ingresso não pertence a este evento.</p>', nextBtn());
+  }
+  if (d.door === 'next') { closeDoor(); return render(); }
+  if (d.door === 'undo') { st.door.pop(); return door('r', '✕', 'Entrada não liberada', '<p class="s">Sem documento, a meia não vale. O ingresso continua sem uso.</p>', nextBtn()); }
+});
+document.addEventListener('change', e => { if (e.target.id === 'inst') { st.inst = Number(e.target.value); render(); } });
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'gform') return; e.preventDefault();
+  const fd = new FormData(e.target); st.guests.unshift({ n: String(fd.get('n')).slice(0, 40), e: String(fd.get('e')), o: 'Emitido', in: false });
+  render(); toast('Convite emitido: o ingresso chega no e-mail do convidado.');
+});
+render();
+}
+</script>
+</body>
+</html>
