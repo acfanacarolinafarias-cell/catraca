@@ -145,6 +145,20 @@ create table if not exists public.tickets (
 create index if not exists tickets_order_idx on public.tickets (order_id);
 create index if not exists tickets_event_idx on public.tickets (event_id);
 
+-- Ingressos identificados e limite por comprador (o organizador decide, por evento).
+-- holder_fields: para cada dado ('name', 'cpf', 'email', 'phone') -> 'off', 'optional' ou 'required'.
+-- Se todos estiverem 'off' (ou vazio), o ingresso não é identificado.
+alter table public.events  add column if not exists max_per_buyer integer;
+alter table public.events  add column if not exists holder_fields jsonb not null default '{}'::jsonb;
+do $$ begin
+  alter table public.events add constraint events_max_per_buyer_check check (max_per_buyer is null or max_per_buyer between 1 and 100);
+exception when duplicate_object then null; end $$;
+alter table public.tickets add column if not exists holder_name  text;
+alter table public.tickets add column if not exists holder_cpf   text;
+alter table public.tickets add column if not exists holder_email text;
+alter table public.tickets add column if not exists holder_phone text;
+alter table public.profiles add column if not exists phone text not null default '';
+
 create table if not exists public.expenses (
   id           uuid primary key default gen_random_uuid(),
   event_id     uuid not null references public.events(id) on delete cascade,
@@ -594,6 +608,47 @@ language sql immutable as $$
   end;
 $$;
 
+-- CPF válido (dígitos verificadores)
+create or replace function public.valid_cpf(p text) returns boolean
+language plpgsql immutable as $$
+declare d text := regexp_replace(coalesce(p, ''), '\D', '', 'g'); s int; r int; i int;
+begin
+  if length(d) <> 11 or d ~ '^(\d)\1{10}$' then return false; end if;
+  s := 0; for i in 1..9 loop s := s + substr(d, i, 1)::int * (11 - i); end loop;
+  r := (s * 10) % 11; if r = 10 then r := 0; end if;
+  if r <> substr(d, 10, 1)::int then return false; end if;
+  s := 0; for i in 1..10 loop s := s + substr(d, i, 1)::int * (12 - i); end loop;
+  r := (s * 10) % 11; if r = 10 then r := 0; end if;
+  return r = substr(d, 11, 1)::int;
+end $$;
+
+-- Confere e limpa os dados de quem vai usar um ingresso identificado.
+-- p_cfg: holder_fields do evento; p_h: dados digitados; p_n: número do ingresso (para a mensagem).
+create or replace function public.holder_clean(p_cfg jsonb, p_h jsonb, p_n int) returns jsonb
+language plpgsql immutable as $$
+declare
+  f text; mode text; v text; out jsonb := '{}'::jsonb;
+  label jsonb := '{"name":"o nome","cpf":"o CPF","email":"o e-mail","phone":"o celular"}';
+begin
+  foreach f in array array['name', 'cpf', 'email', 'phone'] loop
+    mode := coalesce(p_cfg ->> f, 'off');
+    if mode = 'off' then continue; end if;
+    v := trim(coalesce(p_h ->> f, ''));
+    if f in ('cpf', 'phone') then v := regexp_replace(v, '\D', '', 'g'); end if;
+    if f = 'email' then v := lower(v); end if;
+    if v = '' then
+      if mode = 'required' then raise exception 'Ingresso %: informe %.', p_n, label ->> f; end if;
+      continue;
+    end if;
+    if f = 'name' and length(v) < 3 then raise exception 'Ingresso %: informe o nome completo.', p_n; end if;
+    if f = 'cpf' and not public.valid_cpf(v) then raise exception 'Ingresso %: CPF inválido.', p_n; end if;
+    if f = 'email' and v !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'Ingresso %: e-mail inválido.', p_n; end if;
+    if f = 'phone' and length(v) not between 10 and 11 then raise exception 'Ingresso %: celular inválido (DDD + número).', p_n; end if;
+    out := out || jsonb_build_object(f, left(v, 120));
+  end loop;
+  return out;
+end $$;
+
 drop function if exists public.buy_tickets(uuid, jsonb, text, text);
 drop function if exists public.buy_tickets(uuid, jsonb, text, text, text);
 drop function if exists public.buy_tickets(uuid, jsonb, text, text, text, text);
@@ -626,6 +681,10 @@ declare
   v_used     integer;
   v_online   boolean;
   v_inst     integer := 1;
+  v_hold     jsonb;
+  v_h        jsonb;
+  v_ident    boolean;
+  v_mine     integer;
 begin
   if v_uid is null then
     raise exception 'Entre na sua conta para comprar.';
@@ -650,6 +709,21 @@ begin
 
   -- Reservas vencidas deste evento voltam para a venda (e liberam usos de cupom)
   perform public.release_expired(p_event);
+
+  -- Limite de ingressos por comprador (soma os pedidos pendentes e confirmados deste evento).
+  -- A trava por comprador+evento impede passar do limite com duas compras ao mesmo tempo.
+  if v_event.max_per_buyer is not null then
+    perform pg_advisory_xact_lock(hashtext('buyer:' || v_uid::text || ':' || p_event::text));
+    select count(*) into v_mine from public.tickets t join public.orders o on o.id = t.order_id
+      where o.event_id = p_event and o.buyer_id = v_uid and o.status in ('pending', 'confirmed') and o.issued_by is null;
+    if v_mine + (select coalesce(sum((e ->> 'qty')::int), 0) from jsonb_array_elements(p_items) e) > v_event.max_per_buyer then
+      if v_mine >= v_event.max_per_buyer then
+        raise exception 'Você já chegou ao limite de % ingresso(s) por pessoa neste evento.', v_event.max_per_buyer;
+      end if;
+      raise exception 'Este evento permite até % ingresso(s) por pessoa. Você ainda pode comprar %.', v_event.max_per_buyer, v_event.max_per_buyer - v_mine;
+    end if;
+  end if;
+  v_ident := exists (select 1 from jsonb_each_text(coalesce(v_event.holder_fields, '{}'::jsonb)) where value <> 'off');
 
   -- Cupom: travado para o limite de usos valer mesmo com compras simultâneas
   if coalesce(trim(p_coupon), '') <> '' then
@@ -711,7 +785,13 @@ begin
   for r in
     select (e ->> 'type_id')::uuid as type_id,
            coalesce(e ->> 'kind', 'inteira') as kind,
-           sum((e ->> 'qty')::int)::int as qty
+           sum((e ->> 'qty')::int)::int as qty,
+           -- dados de cada ingresso identificado, na ordem enviada
+           coalesce((select jsonb_agg(h.v order by x.ord, h.ord)
+                     from jsonb_array_elements(p_items) with ordinality x(e, ord),
+                          jsonb_array_elements(coalesce(x.e -> 'holders', '[]'::jsonb)) with ordinality h(v, ord)
+                     where (x.e ->> 'type_id')::uuid = (e ->> 'type_id')::uuid
+                       and coalesce(x.e ->> 'kind', 'inteira') = coalesce(e ->> 'kind', 'inteira')), '[]'::jsonb) as holders
     from jsonb_array_elements(p_items) e
     group by 1, 2 order by 1, 2
   loop
@@ -726,8 +806,15 @@ begin
     v_disc := public.coupon_ticket_discount(v_coupon, v_type.id, r.kind, v_unit);
     for i in 1 .. r.qty loop
       v_n := v_n + 1;
-      insert into public.tickets (code, order_id, event_id, ticket_type_id, type_name, kind, unit_price, discount)
-      values (v_code || '-' || v_n, v_order, p_event, v_type.id, v_type.name, r.kind, v_unit, v_disc);
+      v_hold := '{}'::jsonb;
+      if v_ident then
+        v_h := r.holders -> (i - 1);
+        v_hold := public.holder_clean(v_event.holder_fields, coalesce(v_h, '{}'::jsonb), v_n);
+      end if;
+      insert into public.tickets (code, order_id, event_id, ticket_type_id, type_name, kind, unit_price, discount,
+                                  holder_name, holder_cpf, holder_email, holder_phone)
+      values (v_code || '-' || v_n, v_order, p_event, v_type.id, v_type.name, r.kind, v_unit, v_disc,
+              v_hold ->> 'name', v_hold ->> 'cpf', v_hold ->> 'email', v_hold ->> 'phone');
     end loop;
     v_subtotal := v_subtotal + v_unit * r.qty;
     v_discount := v_discount + v_disc * r.qty;
@@ -1004,12 +1091,12 @@ begin
     return jsonb_build_object('status', 'not_paid', 'code', t.code, 'order_status', o.status);
   end if;
   if t.checked_in_at is not null then
-    return jsonb_build_object('status', 'used', 'at', t.checked_in_at, 'buyer', o.buyer_name,
+    return jsonb_build_object('status', 'used', 'at', t.checked_in_at, 'buyer', coalesce(t.holder_name, o.buyer_name),
                               'type', t.type_name, 'kind', t.kind, 'code', t.code);
   end if;
   update public.tickets set checked_in_at = now(), checked_in_by = auth.uid() where id = t.id;
-  return jsonb_build_object('status', 'ok', 'buyer', o.buyer_name, 'type', t.type_name,
-                            'kind', t.kind, 'code', t.code);
+  return jsonb_build_object('status', 'ok', 'buyer', coalesce(t.holder_name, o.buyer_name), 'type', t.type_name,
+                            'kind', t.kind, 'code', t.code, 'identified', t.holder_name is not null or t.holder_cpf is not null);
 end $$;
 
 -- Desfaz uma entrada recém-liberada (ex.: meia-entrada sem documento). Só quem validou,
@@ -1047,7 +1134,7 @@ begin
                 where t.event_id = p_event and o.status = 'confirmed' and t.checked_in_at is not null),
       'recent', coalesce((
         select jsonb_agg(r order by r.at desc) from (
-          select t.code, o.buyer_name as buyer, t.type_name as type, t.kind, t.checked_in_at as at
+          select t.code, coalesce(t.holder_name, o.buyer_name) as buyer, t.type_name as type, t.kind, t.checked_in_at as at
           from public.tickets t join public.orders o on o.id = t.order_id
           where t.event_id = p_event and t.checked_in_at is not null
           order by t.checked_in_at desc limit 30
@@ -1064,7 +1151,7 @@ begin
              where t.event_id = p_event and t.checked_in_by = auth.uid() and t.checked_in_at is not null),
     'recent', coalesce((
       select jsonb_agg(r order by r.at desc) from (
-        select t.code, o.buyer_name as buyer, t.type_name as type, t.kind, t.checked_in_at as at
+        select t.code, coalesce(t.holder_name, o.buyer_name) as buyer, t.type_name as type, t.kind, t.checked_in_at as at
         from public.tickets t join public.orders o on o.id = t.order_id
         where t.event_id = p_event and t.checked_in_at is not null and t.checked_in_by = auth.uid()
         order by t.checked_in_at desc limit 10
@@ -1198,7 +1285,7 @@ revoke all on public.profiles, public.organizers, public.events, public.ticket_t
 
 grant select on public.events, public.ticket_types to anon, authenticated;
 grant select on public.ticket_types_public to anon, authenticated;
-grant select, update (full_name) on public.profiles to authenticated;
+grant select, update (full_name, phone) on public.profiles to authenticated;
 grant select, insert, update, delete on public.organizers to authenticated;
 grant insert, update, delete on public.events to authenticated;
 grant select on public.settings to anon, authenticated;
