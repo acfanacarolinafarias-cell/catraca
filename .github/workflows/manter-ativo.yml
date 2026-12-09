@@ -1,0 +1,41 @@
+# Mantém o projeto do Supabase ativo.
+# No plano gratuito, o Supabase pausa projetos com pouca atividade no banco por 7 dias.
+# Este fluxo faz uma leitura simples no banco a cada 2 dias (e pode ser rodado à mão na aba Actions).
+# Usa só a chave pública do site (assets/config.js), a mesma que qualquer visitante usa.
+name: Manter Supabase ativo
+
+on:
+  schedule:
+    - cron: '17 13 */2 * *'   # a cada 2 dias, 10h17 em Brasília
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: assets/config.js
+          sparse-checkout-cone-mode: false
+
+      - name: Ler o banco
+        run: |
+          URL=$(grep -oP "SUPABASE_URL\s*=\s*'\K[^']+" assets/config.js)
+          KEY=$(grep -oP "SUPABASE_ANON_KEY\s*=\s*'\K[^']+" assets/config.js)
+          for i in 1 2 3; do
+            CODE=$(curl -s -o /tmp/resp.json -w '%{http_code}' \
+              "$URL/rest/v1/events?select=id&published=eq.true&limit=1" \
+              -H "apikey: $KEY")
+            if [ "$CODE" = "200" ]; then
+              echo "Banco respondeu (HTTP $CODE). Projeto ativo."
+              exit 0
+            fi
+            echo "Tentativa $i: HTTP $CODE. Tentando de novo em 30s."
+            sleep 30
+          done
+          echo "::error::O banco não respondeu. Confira se o projeto está pausado no painel do Supabase."
+          exit 1
